@@ -44,7 +44,7 @@ Modeled after FlashFXP: two browser panes, site manager, transfer queue and site
 
 ## Build and run
 
-Requires a .NET 10 SDK, version 10.0.404 or newer (set in `global.json`, so releases always bundle a patched runtime).
+Requires a .NET 10 SDK, version 10.0.405 or newer (set in `global.json`, so releases always bundle a patched runtime).
 
 ```bash
 dotnet build

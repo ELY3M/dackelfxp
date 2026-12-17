@@ -44,7 +44,7 @@ Vorbild ist FlashFXP: zwei Browser-Seiten, Site-Manager, Queue und Site-zu-Site-
 
 ## Bauen und starten
 
-Benötigt ein .NET-10-SDK, Version 10.0.404 oder neuer (festgelegt in `global.json`, damit Releases immer eine gepatchte Runtime enthalten).
+Benötigt ein .NET-10-SDK, Version 10.0.405 oder neuer (festgelegt in `global.json`, damit Releases immer eine gepatchte Runtime enthalten).
 
 ```bash
 dotnet build
