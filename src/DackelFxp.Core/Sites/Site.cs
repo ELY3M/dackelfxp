@@ -6,6 +6,8 @@ namespace DackelFxp.Core.Sites;
 
 public enum TlsVersion { Auto, Tls12, Tls13 }
 
+public enum SiteProtocol { Ftp, Sftp }
+
 public sealed class Bookmark
 {
     public string Name { get; set; } = "";
@@ -21,12 +23,23 @@ public sealed class Site
     /// <summary>Folder path in the site tree, e.g. "Scene/EU". Empty = root.</summary>
     public string Group { get; set; } = "";
 
+    public SiteProtocol Protocol { get; set; } = SiteProtocol.Ftp;
+    [JsonIgnore] public bool IsSftp => Protocol == SiteProtocol.Sftp;
+
     public string Host { get; set; } = "";
     public int Port { get; set; } = 21;
-    public string User { get; set; } = "anonymous";
+    public string User { get; set; } = "";
     /// <summary>Encrypted with <see cref="Infrastructure.SecretProtector"/>; plain text only in memory.</summary>
     public string ProtectedPassword { get; set; } = "";
     [JsonIgnore] public string Password { get; set; } = "";
+
+    /// <summary>SFTP: private key file (OpenSSH, PKCS#8 or PuTTY). Empty = password only.</summary>
+    public string PrivateKeyPath { get; set; } = "";
+    /// <summary>Encrypted like the password; plain text only in memory.</summary>
+    public string ProtectedKeyPassphrase { get; set; } = "";
+    [JsonIgnore] public string KeyPassphrase { get; set; } = "";
+    /// <summary>SFTP: host key the user accepted permanently, e.g. "ssh-ed25519 SHA256:...".</summary>
+    public string? TrustedHostKey { get; set; }
 
     public FtpTlsMode TlsMode { get; set; } = FtpTlsMode.Explicit;
     public bool ProtectData { get; set; } = true;
@@ -72,6 +85,7 @@ public sealed class Site
         var json = System.Text.Json.JsonSerializer.Serialize(this, Infrastructure.Json.Options);
         var copy = System.Text.Json.JsonSerializer.Deserialize<Site>(json, Infrastructure.Json.Options)!;
         copy.Password = Password;
+        copy.KeyPassphrase = KeyPassphrase;
         copy.IsTemporary = IsTemporary;
         return copy;
     }

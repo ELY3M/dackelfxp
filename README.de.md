@@ -4,7 +4,7 @@
 
 [English](README.md) | **Deutsch**
 
-FTP/FTPS/FXP-Client in C# / .NET 10 mit Avalonia-Oberfläche – läuft auf Windows, Linux und macOS (getestet: Windows 11, Ubuntu 24.04; macOS-Builds ungetestet).
+FTP/FTPS/SFTP/FXP-Client in C# / .NET 10 mit Avalonia-Oberfläche – läuft auf Windows, Linux und macOS (getestet: Windows 11, Ubuntu 24.04; macOS-Builds ungetestet).
 Vorbild ist FlashFXP: zwei Browser-Seiten, Site-Manager, Queue und Site-zu-Site-Transfers inklusive Secure FXP.
 
 ## Funktionen
@@ -12,9 +12,11 @@ Vorbild ist FlashFXP: zwei Browser-Seiten, Site-Manager, Queue und Site-zu-Site-
 - **Protokolle:** FTP, FTPS explizit (`AUTH TLS`) und implizit (Port 990), `PROT P/C`, `CCC`, TLS 1.2/1.3
   - Automatischer Wechsel auf TLS 1.2, wenn der Server Session-Reuse auf der Datenverbindung verlangt (z. B. vsftpd `require_ssl_reuse`)
   - Zertifikatsprüfung mit Dialog, Fingerprint pro Site speicherbar
+- **SFTP** (SSH, über [SSH.NET](https://github.com/sshnet/SSH.NET)): Anmeldung mit Passwort und/oder privater Schlüsseldatei (OpenSSH, PKCS#8 oder PuTTY `.ppk`, optional mit Passphrase); der Host-Key wird beim ersten Verbinden per Dialog geprüft und kann pro Site gespeichert werden – ein geänderter Key wird als Warnung gemeldet
 - **FXP:** Site-zu-Site, **Secure FXP per SSCN (PASV- oder PORT-Seite) und CPSV**, `PRET` (drftpd), Resume per `REST`, Fallback auf die andere PASV-Richtung. Die funktionierende Variante wird pro Site-Paar gemerkt.
 - **Datenverbindung:** PASV, EPSV, PORT, EPRT, Port-Bereich und externe IP für aktiven Modus, NAT-Korrektur bei privaten PASV-Adressen
 - **Listing:** MLSD, `LIST -al`, `STAT -l`; Parser für Unix (inkl. glftpd/drftpd), Windows/IIS und MLSD; Zeitzone und Zeichensatz pro Site
+- **Site-zu-Site mit SFTP:** FXP braucht zwei FTP-Server. Ist eine Seite SFTP, laufen die Daten stattdessen durch DackelFXP (Download und Upload gleichzeitig, mit Byte-Fortschritt und Resume); vor der ersten solchen Übertragung erscheint ein Hinweis
 - **Queue:** Download, Upload und FXP, Ordner werden rekursiv aufgelöst, mehrere parallele Slots, Retry mit Pause, Speedlimit (global und pro Site), Speichern und Laden, Pausieren, Umsortieren
 - **Datei existiert:** eigene Regel für Ziel kleiner, gleich groß oder größer (Fortsetzen, Überspringen, Überschreiben, Umbenennen, Nachfragen)
 - **Skiplisten / Prioritäten:** Wildcard und Regex, z. B. `.sfv`/`.nfo` zuerst, `Sample` zuletzt
@@ -78,7 +80,7 @@ dotnet test                       # Unit-Tests inkl. In-Process-FTP-Server (TLS,
                                   # und Headless-UI-Tests (Drag & Drop, Maustasten)
 ```
 
-Integrationstests auf Ubuntu gegen zwei echte vsftpd-Server (FTPS mit `require_ssl_reuse`, FXP, Resume):
+Integrationstests auf Ubuntu gegen zwei echte vsftpd-Server (FTPS mit `require_ssl_reuse`, FXP, Resume) und einen OpenSSH-Server (SFTP, Relay zwischen FTP und SFTP):
 
 ```bash
 docker compose -f tests/DackelFxp.IntegrationTests/docker/docker-compose.yml up --build --abort-on-container-exit --exit-code-from tests
@@ -93,7 +95,8 @@ dotnet run --project tools/DackelFxp.DevServer
 ## Projektstruktur
 
 ```
-src/DackelFxp.Ftp     Protokoll-Stack (FtpClient, FxpTransfer, Listing-Parser) – ohne UI-Abhängigkeiten
+src/DackelFxp.Ftp     Protokoll-Stack (FtpClient, FxpTransfer, Listing-Parser, IRemoteClient) – ohne UI-Abhängigkeiten
+src/DackelFxp.Sftp    SFTP-Client auf Basis von SSH.NET, hinter derselben IRemoteClient-Schnittstelle
 src/DackelFxp.Core    Sites, Verschlüsselung, Connection-Pool, Queue/Transfer-Engine, Regeln, Planer, Tools
 src/DackelFxp.App     Avalonia-GUI (MVVM)
 tests/                Unit- und Integrationstests
@@ -102,7 +105,8 @@ tools/                Dev-FTP-Server, Icon-Generator, Release-Skript
 
 ## Bekannte Grenzen
 
-- Kein SFTP und keine Proxy-/Bouncer-Unterstützung
+- Keine Proxy-/Bouncer-Unterstützung; bei SFTP keine Unterstützung für SSH-Agenten (Pageant/ssh-agent)
+- Raw- und Benutzerbefehle (`SITE ...`) funktionieren nur bei FTP-Sites
 - Secure FXP (SSCN/CPSV) ist gegen den eingebauten Test-Server geprüft, aber nicht gegen echte glftpd/drftpd/ioFTPD-Server
 - FXP-Transfers zeigen keinen Byte-Fortschritt, nur die Laufzeit (die Daten fließen direkt zwischen den Servern)
 - Kein Import von FlashFXP-Sites (`Sites.dat`)

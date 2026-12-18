@@ -154,6 +154,8 @@ public sealed class SiteStore
         {
             try { site.Password = _protector!.Unprotect(site.ProtectedPassword); }
             catch (Exception ex) when (ex is CryptographicException or FormatException) { site.Password = ""; }
+            try { site.KeyPassphrase = site.ProtectedKeyPassphrase.Length == 0 ? "" : _protector!.Unprotect(site.ProtectedKeyPassphrase); }
+            catch (Exception ex) when (ex is CryptographicException or FormatException) { site.KeyPassphrase = ""; }
         }
     }
 
@@ -161,7 +163,10 @@ public sealed class SiteStore
     {
         if (_protector is null) throw new InvalidOperationException(Lang.T("Site-Liste ist gesperrt (Master-Passwort)", "Site list is locked (master password)"));
         foreach (var site in _file.Sites)
+        {
             site.ProtectedPassword = _protector.Protect(site.Password);
+            site.ProtectedKeyPassphrase = site.KeyPassphrase.Length == 0 ? "" : _protector.Protect(site.KeyPassphrase);
+        }
         var persisted = new SitesFile
         {
             MasterSalt = _file.MasterSalt,

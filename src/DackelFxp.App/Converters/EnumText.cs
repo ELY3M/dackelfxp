@@ -16,6 +16,8 @@ public sealed class EnumText : IValueConverter
 
     public static string Of(object? value) => value switch
     {
+        SiteProtocol.Ftp => "FTP / FTPS",
+        SiteProtocol.Sftp => Lang.T("SFTP (über SSH)", "SFTP (over SSH)"),
         FtpTlsMode.None => Lang.T("Keine (FTP)", "None (FTP)"),
         FtpTlsMode.Explicit => Lang.T("Explizit (AUTH TLS)", "Explicit (AUTH TLS)"),
         FtpTlsMode.Implicit => Lang.T("Implizit (Port 990)", "Implicit (port 990)"),

@@ -135,6 +135,16 @@ public sealed partial class MainWindowViewModel : ObservableObject
             (true, false) => TransferKind.Download,
             _ => TransferKind.Upload,
         };
+        if (kind == TransferKind.Fxp && (from.Site!.IsSftp || to.Site!.IsSftp) && _services.Settings.Current.ShowRelayNotice)
+        {
+            var (proceed, dontShowAgain) = await _services.Dialogs.ConfirmRelayAsync(from.Site.DisplayName, to.Site!.DisplayName);
+            if (!proceed) return;
+            if (dontShowAgain)
+            {
+                _services.Settings.Current.ShowRelayNotice = false;
+                try { _services.Settings.Save(); } catch (IOException) { }
+            }
+        }
         // Names from a server listing are untrusted: refuse any that could escape the target folder.
         var unsafeNames = entries.Where(e => !e.IsDrive && !(to.IsRemote ? EntryName.IsSafeRemote(e.Name) : EntryName.IsSafeLocal(e.Name)))
             .Select(e => e.Name).ToList();

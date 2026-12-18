@@ -11,6 +11,7 @@ using DackelFxp.Core.Queue;
 using DackelFxp.Core.Rules;
 using DackelFxp.Core.Sites;
 using DackelFxp.Ftp;
+using DackelFxp.Sftp;
 
 namespace DackelFxp.App.Services;
 
@@ -50,6 +51,42 @@ public sealed class DialogService
             (Lang.T("Nur diesmal", "Only this time"), CertificateDecision.AcceptOnce),
             (Lang.T("Ablehnen", "Reject"), CertificateDecision.Reject),
         ]);
+    }
+
+    public async Task<CertificateDecision> AskHostKeyAsync(Site site, SshHostKey key, string? previousKey)
+    {
+        var text = previousKey is null
+            ? Lang.T($"Der Host-Key von {site.DisplayName} ({site.Host}:{site.Port}) ist noch unbekannt.", $"The host key of {site.DisplayName} ({site.Host}:{site.Port}) is not known yet.") + "\n" +
+              Lang.T("Bitte den Fingerprint mit dem Server-Betreiber abgleichen.", "Please compare the fingerprint with the server operator.")
+            : Lang.T($"ACHTUNG: Der Host-Key von {site.DisplayName} ({site.Host}:{site.Port}) hat sich GEÄNDERT!", $"WARNING: The host key of {site.DisplayName} ({site.Host}:{site.Port}) has CHANGED!") + "\n" +
+              Lang.T("Das kann eine Neuinstallation des Servers sein – oder ein Angriff (Man-in-the-Middle).", "This may be a reinstalled server – or an attack (man in the middle).") + "\n\n" +
+              Lang.T("Bisher", "Previous") + $": {previousKey}";
+        text += "\n\n" +
+                Lang.T("Typ", "Type") + $": {key.Algorithm} ({key.KeyLength} Bit)\n" +
+                $"SHA256:{key.Fingerprint}";
+        return await ShowAsync(Lang.T("Host-Key prüfen", "Verify host key"), text,
+        [
+            (Lang.T("Immer vertrauen", "Always trust"), CertificateDecision.AcceptAlways),
+            (Lang.T("Nur diesmal", "Only this time"), CertificateDecision.AcceptOnce),
+            (Lang.T("Ablehnen", "Reject"), CertificateDecision.Reject),
+        ]);
+    }
+
+    /// <summary>Notice before the first site-to-site transfer that has to run through this client.
+    /// Returns (proceed, don't show again).</summary>
+    public async Task<(bool Proceed, bool DontShowAgain)> ConfirmRelayAsync(string source, string target)
+    {
+        var dontShow = new CheckBox { Content = Lang.T("Diesen Hinweis nicht mehr anzeigen", "Don't show this notice again") };
+        var text = Lang.T(
+            $"{source} → {target}\n\nMindestens eine der beiden Sites nutzt SFTP. Direktes FXP (Server zu Server) ist damit nicht möglich: " +
+            "die Daten werden von der Quelle heruntergeladen und gleichzeitig zum Ziel hochgeladen. Das läuft über diesen Rechner " +
+            "und verbraucht dessen Bandbreite in beide Richtungen.",
+            $"{source} → {target}\n\nAt least one of the two sites uses SFTP, so direct FXP (server to server) is not possible: " +
+            "the data is downloaded from the source and uploaded to the target at the same time. It runs through this computer " +
+            "and uses its bandwidth in both directions.");
+        var ok = await ShowAsync(Lang.T("Übertragung über diesen Rechner", "Transfer through this computer"), text,
+            [(Lang.T("Übertragen", "Transfer"), true), (Lang.T("Abbrechen", "Cancel"), false)], dontShow);
+        return (ok, ok && dontShow.IsChecked == true);
     }
 
     private static string FormatFingerprint(string hex) =>
@@ -189,6 +226,9 @@ public sealed class UiCertificatePrompt(DialogService dialogs) : ICertificatePro
 {
     public Task<CertificateDecision> AskAsync(Site site, X509Certificate2 certificate, SslPolicyErrors errors) =>
         Dispatcher.UIThread.InvokeAsync(() => dialogs.AskCertificateAsync(site, certificate, errors));
+
+    public Task<CertificateDecision> AskHostKeyAsync(Site site, SshHostKey key, string? previousKey) =>
+        Dispatcher.UIThread.InvokeAsync(() => dialogs.AskHostKeyAsync(site, key, previousKey));
 }
 
 /// <summary>Asks for existing files; "apply to all" is remembered until <see cref="Reset"/>.</summary>

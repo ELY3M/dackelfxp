@@ -3,6 +3,7 @@
     <Project Path="src/DackelFxp.App/DackelFxp.App.csproj" />
     <Project Path="src/DackelFxp.Core/DackelFxp.Core.csproj" />
     <Project Path="src/DackelFxp.Ftp/DackelFxp.Ftp.csproj" />
+    <Project Path="src/DackelFxp.Sftp/DackelFxp.Sftp.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/DackelFxp.App.Tests/DackelFxp.App.Tests.csproj" />

@@ -8,15 +8,21 @@ using DackelFxp.Core.Sites;
 using DackelFxp.Ftp;
 using DackelFxp.Ftp.Protocol;
 using DackelFxp.Ftp.Transfer;
+using DackelFxp.Sftp;
 
 namespace DackelFxp.Core.Connections;
 
 public enum CertificateDecision { Reject, AcceptOnce, AcceptAlways }
 
-/// <summary>Asks the user about an untrusted server certificate (implemented by the UI).</summary>
+/// <summary>Asks the user about an untrusted server certificate or SSH host key (implemented by the UI).</summary>
 public interface ICertificatePrompt
 {
     Task<CertificateDecision> AskAsync(Site site, X509Certificate2 certificate, SslPolicyErrors errors);
+
+    /// <summary>An SFTP server presented a host key that is not trusted yet.
+    /// <paramref name="previousKey"/> is set if the site had trusted a different key before (possible attack).</summary>
+    Task<CertificateDecision> AskHostKeyAsync(Site site, SshHostKey key, string? previousKey) =>
+        Task.FromResult(CertificateDecision.Reject);
 }
 
 public sealed record SiteLogEntry(Site Site, int Connection, FtpLogEntry Entry);
@@ -27,14 +33,14 @@ public sealed class PooledConnection : IAsyncDisposable
     private readonly ConnectionManager.SitePool _pool;
     private int _returned;
 
-    internal PooledConnection(ConnectionManager.SitePool pool, FtpClient client, int number)
+    internal PooledConnection(ConnectionManager.SitePool pool, IRemoteClient client, int number)
     {
         _pool = pool;
         Client = client;
         Number = number;
     }
 
-    public FtpClient Client { get; }
+    public IRemoteClient Client { get; }
     public int Number { get; }
     public Site Site => _pool.Site;
 
@@ -99,6 +105,21 @@ public sealed class ConnectionManager : IAsyncDisposable
         foreach (var id in _pools.Keys.ToList()) await DisconnectAsync(id).ConfigureAwait(false);
     }
 
+    internal IRemoteClient CreateClient(Site site) =>
+        site.IsSftp ? new SftpRemoteClient(CreateSftpOptions(site)) : new FtpClient(CreateOptions(site));
+
+    internal SftpOptions CreateSftpOptions(Site site) => new()
+    {
+        Host = site.Host,
+        Port = site.Port,
+        User = site.User,
+        Password = site.Password,
+        PrivateKeyPath = site.PrivateKeyPath,
+        PrivateKeyPassphrase = site.KeyPassphrase,
+        HostKeyValidator = key => ValidateHostKey(site, key),
+        Encoding = site.Encoding is "" or "auto" ? null : Encoding.GetEncoding(site.Encoding),
+    };
+
     internal FtpOptions CreateOptions(Site site) => new()
     {
         Host = site.Host,
@@ -150,6 +171,34 @@ public sealed class ConnectionManager : IAsyncDisposable
         }
     }
 
+    private bool ValidateHostKey(Site site, SshHostKey key)
+    {
+        var sessionKey = $"ssh|{site.Host}:{site.Port}|{key.Id}";
+        if (site.TrustedHostKey == key.Id || _sessionTrusted.ContainsKey(sessionKey)) return true;
+        if (CertificatePrompt is null) return false;
+
+        // Called from the SSH handshake on a pool thread; prompts are serialized so parallel connections ask once.
+        _promptLock.Wait();
+        try
+        {
+            if (_sessionTrusted.ContainsKey(sessionKey)) return true;
+            var previous = string.IsNullOrEmpty(site.TrustedHostKey) ? null : site.TrustedHostKey;
+            var decision = CertificatePrompt.AskHostKeyAsync(site, key, previous).GetAwaiter().GetResult();
+            if (decision == CertificateDecision.Reject) return false;
+            _sessionTrusted[sessionKey] = true;
+            if (decision == CertificateDecision.AcceptAlways)
+            {
+                site.TrustedHostKey = key.Id;
+                if (!site.IsTemporary && _sites.Find(site.Id) is not null) _sites.Save();
+            }
+            return true;
+        }
+        finally
+        {
+            _promptLock.Release();
+        }
+    }
+
     public static string Fingerprint(X509Certificate2 cert) =>
         Convert.ToHexString(cert.GetCertHash(HashAlgorithmName.SHA256));
 
@@ -181,8 +230,8 @@ public sealed class ConnectionManager : IAsyncDisposable
     {
         private readonly ConnectionManager _owner;
         private readonly ConnectionSlots _slots;
-        private readonly ConcurrentBag<(FtpClient Client, int Number)> _idle = [];
-        private readonly ConcurrentDictionary<FtpClient, int> _all = new();
+        private readonly ConcurrentBag<(IRemoteClient Client, int Number)> _idle = [];
+        private readonly ConcurrentDictionary<IRemoteClient, int> _all = new();
         private int _counter;
 
         public SitePool(ConnectionManager owner, Site site)
@@ -215,7 +264,7 @@ public sealed class ConnectionManager : IAsyncDisposable
                 }
 
                 var number = Interlocked.Increment(ref _counter);
-                var client = new FtpClient(_owner.CreateOptions(site));
+                var client = _owner.CreateClient(site);
                 client.Log += e => _owner.Log?.Invoke(new SiteLogEntry(Site, number, e));
                 try
                 {
@@ -257,7 +306,7 @@ public sealed class ConnectionManager : IAsyncDisposable
         {
             var keepAlive = TimeSpan.FromSeconds(Math.Max(5, Site.KeepAliveSeconds));
             var idleLimit = idleDisconnectMinutes > 0 ? TimeSpan.FromMinutes(idleDisconnectMinutes) : TimeSpan.MaxValue;
-            var keep = new List<(FtpClient, int)>();
+            var keep = new List<(IRemoteClient, int)>();
             while (_idle.TryTake(out var entry))
             {
                 var idleFor = DateTimeOffset.Now - entry.Client.LastActivity;
@@ -281,13 +330,13 @@ public sealed class ConnectionManager : IAsyncDisposable
             foreach (var client in _all.Keys.ToList()) await DisconnectAsync(client).ConfigureAwait(false);
         }
 
-        private async Task DisconnectAsync(FtpClient client)
+        private async Task DisconnectAsync(IRemoteClient client)
         {
             try { await client.DisconnectAsync().ConfigureAwait(false); } catch (FtpException) { }
             await DropAsync(client).ConfigureAwait(false);
         }
 
-        private async Task DropAsync(FtpClient client)
+        private async Task DropAsync(IRemoteClient client)
         {
             if (_all.TryRemove(client, out _)) _owner.ConnectionsChanged?.Invoke(Site);
             await client.DisposeAsync().ConfigureAwait(false);

@@ -7,6 +7,7 @@ using DackelFxp.Core.Settings;
 using DackelFxp.Core.Sites;
 using DackelFxp.Ftp;
 using DackelFxp.Ftp.Tests;
+using DackelFxp.Sftp;
 
 namespace DackelFxp.Core.Tests;
 
@@ -294,6 +295,43 @@ public sealed class EngineTests : IAsyncLifetime
         Assert.False(locked.Unlock("wrong"));
         Assert.True(locked.Unlock("master"));
         Assert.Equal("topsecret", locked.Sites.Single(s => s.Name == "s").Password);
+    }
+
+    [Fact]
+    public async Task Site_Store_Keeps_Sftp_Settings_And_Encrypts_Passphrase()
+    {
+        _sites.AddOrUpdate(new Site
+        {
+            Name = "ssh", Protocol = SiteProtocol.Sftp, Host = "h", Port = 22,
+            PrivateKeyPath = "/keys/id_ed25519", KeyPassphrase = "keysecret", TrustedHostKey = "ssh-ed25519 SHA256:abc",
+        });
+        Assert.DoesNotContain("keysecret", await File.ReadAllTextAsync(_paths.SitesFile, Ct));
+
+        var reloaded = new SiteStore(_paths);
+        reloaded.Load();
+        var site = reloaded.Sites.Single(s => s.Name == "ssh");
+        Assert.True(site.IsSftp);
+        Assert.Equal(("/keys/id_ed25519", "keysecret", "ssh-ed25519 SHA256:abc"), (site.PrivateKeyPath, site.KeyPassphrase, site.TrustedHostKey));
+        Assert.Equal("keysecret", site.Clone().KeyPassphrase);
+    }
+
+    [Fact]
+    public async Task Sftp_Unusable_Key_File_Fails_Permanently_Without_Retries()
+    {
+        var keyFile = Path.Combine(_root, "broken.key");
+        await File.WriteAllTextAsync(keyFile, "-----BEGIN OPENSSH PRIVATE KEY-----\nnot a key\n-----END OPENSSH PRIVATE KEY-----\n", Ct);
+        var site = new Site { Name = "ssh", Protocol = SiteProtocol.Sftp, Host = "127.0.0.1", Port = 1, PrivateKeyPath = keyFile, RetryCount = 3, RetryDelaySeconds = 0 };
+        _sites.AddOrUpdate(site);
+        _queue.Add([new QueueItem { Kind = TransferKind.Download, Source = Remote(site, "/x"), Target = Local(Path.Combine(_root, "x")) }]);
+        await RunQueueAsync();
+
+        var item = Assert.Single(_queue.Snapshot());
+        Assert.Equal(QueueStatus.Failed, item.Status);
+        Assert.Equal(1, item.Attempts);
+
+        await using var client = new SftpRemoteClient(new SftpOptions { Host = "127.0.0.1", Port = 1, PrivateKeyPath = Path.Combine(_root, "missing.key") });
+        var missing = await Assert.ThrowsAsync<SftpErrorException>(() => client.ConnectAsync(Ct));
+        Assert.True(missing.IsPermanent);
     }
 
     [Fact]

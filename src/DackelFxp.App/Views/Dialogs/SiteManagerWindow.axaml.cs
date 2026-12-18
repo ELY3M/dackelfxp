@@ -10,7 +10,9 @@ public partial class SiteManagerWindow : Window
         InitializeComponent();
         DataContextChanged += (_, _) =>
         {
-            if (DataContext is SiteManagerViewModel vm) vm.Close = result => Close(result);
+            if (DataContext is not SiteManagerViewModel vm) return;
+            vm.Close = result => Close(result);
+            vm.KeyPathChanged += path => KeyFileBox.Text = path;
         };
     }
 }

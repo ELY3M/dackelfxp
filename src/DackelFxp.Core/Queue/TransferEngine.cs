@@ -1,6 +1,8 @@
 using DackelFxp.Ftp;
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.IO.Pipelines;
+using System.Runtime.ExceptionServices;
 using DackelFxp.Core.Browsing;
 using DackelFxp.Core.Connections;
 using DackelFxp.Core.Rules;
@@ -11,6 +13,7 @@ using DackelFxp.Core.Tools;
 using DackelFxp.Ftp.Listing;
 using DackelFxp.Ftp.Protocol;
 using DackelFxp.Ftp.Transfer;
+using DackelFxp.Sftp;
 
 namespace DackelFxp.Core.Queue;
 
@@ -249,6 +252,7 @@ public sealed class TransferEngine : IAsyncDisposable
                         && !cmd.Command.StartsWith("PASS", StringComparison.Ordinal)
                         && !cmd.Command.StartsWith("USER", StringComparison.Ordinal)
                         && !cmd.Command.StartsWith("CONNECT", StringComparison.Ordinal)
+                        || ex is SftpErrorException { IsPermanent: true }
                         || ex is UnauthorizedAccessException or FileNotFoundException or DirectoryNotFoundException
                         || ex is InvalidOperationException;
         if (permanent || item.Attempts > maxRetries)
@@ -385,7 +389,7 @@ public sealed class TransferEngine : IAsyncDisposable
         return null;
     }
 
-    private static async Task<Func<string, bool>> RemoteExistsAsync(DackelFxp.Ftp.FtpClient client, string targetPath, CancellationToken ct)
+    private static async Task<Func<string, bool>> RemoteExistsAsync(IRemoteClient client, string targetPath, CancellationToken ct)
     {
         var listing = await client.ListAsync(FtpPath.GetParent(targetPath), ct).ConfigureAwait(false);
         var names = listing.Select(i => i.Name).ToHashSet();
@@ -397,7 +401,7 @@ public sealed class TransferEngine : IAsyncDisposable
         var sourceSite = RequireSite(item.Source);
         var targetSite = RequireSite(item.Target);
         if (sourceSite.Id == targetSite.Id && sourceSite.MaxConnections < 2)
-            throw new InvalidOperationException(Lang.T("FXP innerhalb einer Site braucht mindestens 2 Verbindungen", "FXP within one site needs at least 2 connections"));
+            throw new InvalidOperationException(Lang.T("Site-zu-Site innerhalb einer Site braucht mindestens 2 Verbindungen", "Site-to-site within one site needs at least 2 connections"));
 
         var (src, dst) = await RentPairAsync(sourceSite, targetSite, ct).ConfigureAwait(false);
         await using var _ = src;
@@ -408,6 +412,13 @@ public sealed class TransferEngine : IAsyncDisposable
         var resolved = await ResolveExistingAsync(item, item.Size, existing, item.Target.Path,
             () => RemoteExistsAsync(dst.Client, item.Target.Path, ct), canResume: true).ConfigureAwait(false);
         if (resolved is not { } target) return Lang.T("Ziel existiert", "target exists");
+
+        // FXP needs two FTP servers; with SFTP on either side the data runs through this client.
+        if (src.Client is not FtpClient srcFtp || dst.Client is not FtpClient dstFtp)
+        {
+            await RelayAsync(item, attempt, src, dst, target.Offset, target.Path, ct).ConfigureAwait(false);
+            return null;
+        }
 
         var key = (sourceSite.Id, targetSite.Id);
         _fxpCache.TryGetValue(key, out var cached);
@@ -425,10 +436,77 @@ public sealed class TransferEngine : IAsyncDisposable
         attempt.Begin(target.Offset);
         var sw = Stopwatch.StartNew();
         using var ticker = new FxpTicker(item, sw);
-        var result = await FxpTransfer.TransferAsync(src.Client, item.Source.Path, dst.Client, target.Path, options, ct).ConfigureAwait(false);
+        var result = await FxpTransfer.TransferAsync(srcFtp, item.Source.Path, dstFtp, target.Path, options, ct).ConfigureAwait(false);
         _fxpCache[key] = (result.Strategy, result.SourcePassive);
         item.Transferred = item.Size;
         return null;
+    }
+
+    /// <summary>
+    /// Site-to-site copy through this client: the source is downloaded into a bounded in-memory pipe
+    /// while the target uploads from it. Works for any protocol pair; costs local bandwidth twice.
+    /// </summary>
+    private async Task RelayAsync(QueueItem item, Attempt attempt, PooledConnection src, PooledConnection dst,
+        long offset, string targetPath, CancellationToken ct)
+    {
+        var progress = new ProgressTracker(item, offset);
+        attempt.Begin(offset, progress);
+        item.Detail = Lang.T("über Client", "via client");
+        var pipe = new Pipe(new PipeOptions(pauseWriterThreshold: 4 * 1024 * 1024, resumeWriterThreshold: 2 * 1024 * 1024));
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        Exception? firstError = null;
+
+        void Fail(Exception ex)
+        {
+            Interlocked.CompareExchange(ref firstError, ex, null);
+            linked.Cancel();
+        }
+
+        var download = Task.Run(async () =>
+        {
+            try
+            {
+                await using var stream = pipe.Writer.AsStream(leaveOpen: true);
+                await src.Client.DownloadAsync(item.Source.Path, stream, offset, null, _connections.GetLimiter(src.Site), linked.Token).ConfigureAwait(false);
+                await pipe.Writer.CompleteAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                Fail(ex);
+                await pipe.Writer.CompleteAsync(ex).ConfigureAwait(false);
+            }
+        }, CancellationToken.None);
+
+        var upload = Task.Run(async () =>
+        {
+            try
+            {
+                await using var stream = pipe.Reader.AsStream(leaveOpen: true);
+                await dst.Client.UploadAsync(stream, targetPath, offset, progress, _connections.GetLimiter(dst.Site), linked.Token).ConfigureAwait(false);
+                await pipe.Reader.CompleteAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                Fail(ex);
+                await pipe.Reader.CompleteAsync(ex).ConfigureAwait(false);
+            }
+        }, CancellationToken.None);
+
+        try
+        {
+            await Task.WhenAll(download, upload).ConfigureAwait(false);
+        }
+        finally
+        {
+            item.Detail = null;
+        }
+        ct.ThrowIfCancellationRequested();
+        // Report the side that failed first; the other one usually just saw the pipe or token close.
+        if (firstError is not null) ExceptionDispatchInfo.Throw(firstError);
+        progress.Complete();
+
+        if (_settings.Current.PreserveTimestamps && item.Modified is { } modified)
+            await dst.Client.SetModifiedTimeAsync(targetPath, modified, ct).ConfigureAwait(false);
     }
 
     private static FxpSecureMode CombineSecureMode(FxpSecureMode a, FxpSecureMode b)
@@ -470,9 +548,8 @@ public sealed class TransferEngine : IAsyncDisposable
         else
         {
             await using var conn = await _connections.RentAsync(RequireSite(item.Target), ct).ConfigureAwait(false);
-            var mkd = await conn.Client.ExecuteAsync("MKD " + item.Target.Path, ct).ConfigureAwait(false);
-            // 550/553 usually means "exists"; real problems surface on the first file.
-            _ = mkd;
+            // Failure usually means "exists"; real problems surface on the first file.
+            await conn.Client.TryMakeDirectoryAsync(item.Target.Path, ct).ConfigureAwait(false);
         }
 
         // List the source.

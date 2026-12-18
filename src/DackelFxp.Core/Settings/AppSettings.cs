@@ -70,6 +70,8 @@ public sealed class AppSettings
     public CompletionAction OnQueueComplete { get; set; } = CompletionAction.None;
     /// <summary>Remove successfully finished items from the queue automatically.</summary>
     public bool RemoveFinishedItems { get; set; }
+    /// <summary>Explain once that site-to-site transfers with SFTP run through this client.</summary>
+    public bool ShowRelayNotice { get; set; } = true;
 
     public string DefaultSkipList { get; set; } = "Standard";
     public List<SkipList> SkipLists { get; set; } = [SkipList.CreateDefault()];

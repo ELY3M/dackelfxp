@@ -1,4 +1,4 @@
-# Integration tests on Ubuntu against two real vsftpd servers.
+# Integration tests on Ubuntu against two real vsftpd servers and an OpenSSH (SFTP) server.
 #   docker compose -f tests/DackelFxp.IntegrationTests/docker/docker-compose.yml up --build --abort-on-container-exit --exit-code-from tests
 services:
   ftp-a:
@@ -7,15 +7,22 @@ services:
   ftp-b:
     build: ./vsftpd
     init: true
+  sftp:
+    build: ./openssh
+    init: true
   tests:
     image: mcr.microsoft.com/dotnet/sdk:10.0-noble
-    depends_on: [ftp-a, ftp-b]
+    depends_on: [ftp-a, ftp-b, sftp]
     working_dir: /src
     volumes:
       - ../../..:/repo:ro
     environment:
       DACKELFXP_IT_A: ftp-a
       DACKELFXP_IT_B: ftp-b
+      DACKELFXP_IT_SFTP: sftp
+      DACKELFXP_IT_SFTP_USER: dackel
+      DACKELFXP_IT_SFTP_PASSWORD: dackel
+      DACKELFXP_IT_SFTP_DIR: /home/dackel/upload
       DOTNET_CLI_TELEMETRY_OPTOUT: "1"
       DOTNET_NOLOGO: "1"
     # Copy the sources (without Windows build output) and run all test projects on Linux.

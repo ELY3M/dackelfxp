@@ -4,7 +4,7 @@
 
 **English** | [Deutsch](README.de.md)
 
-FTP/FTPS/FXP client in C# / .NET 10 with an Avalonia UI – runs on Windows, Linux and macOS (tested: Windows 11, Ubuntu 24.04; macOS builds are untested).
+FTP/FTPS/SFTP/FXP client in C# / .NET 10 with an Avalonia UI – runs on Windows, Linux and macOS (tested: Windows 11, Ubuntu 24.04; macOS builds are untested).
 Modeled after FlashFXP: two browser panes, site manager, transfer queue and site-to-site transfers including secure FXP.
 
 ## Features
@@ -12,9 +12,11 @@ Modeled after FlashFXP: two browser panes, site manager, transfer queue and site
 - **Protocols:** FTP, FTPS explicit (`AUTH TLS`) and implicit (port 990), `PROT P/C`, `CCC`, TLS 1.2/1.3
   - Automatic fallback to TLS 1.2 when the server requires session reuse on data connections (e.g. vsftpd `require_ssl_reuse`)
   - Certificate check with a dialog; fingerprints can be trusted per site
+- **SFTP** (SSH, via [SSH.NET](https://github.com/sshnet/SSH.NET)): login with password and/or private key file (OpenSSH, PKCS#8 or PuTTY `.ppk`, optionally with passphrase); the host key is checked with a dialog on first connect and can be trusted per site – a changed key is reported as a warning
 - **FXP:** site to site, **secure FXP via SSCN (PASV or PORT side) and CPSV**, `PRET` (drftpd), resume via `REST`, fallback to the opposite PASV direction. The working variant is remembered per site pair.
 - **Data connections:** PASV, EPSV, PORT, EPRT, port range and external IP for active mode, NAT correction for private PASV addresses
 - **Listings:** MLSD, `LIST -al`, `STAT -l`; parsers for Unix (incl. glftpd/drftpd), Windows/IIS and MLSD; time zone and character set per site
+- **Site to site with SFTP:** FXP needs two FTP servers. If one side is SFTP, the data runs through DackelFXP instead (download and upload at the same time, with byte progress and resume); a notice explains this before the first such transfer
 - **Queue:** download, upload and FXP, folders are expanded recursively, several parallel slots, retries with delay, speed limits (global and per site), save and load, pause, reorder
 - **File exists:** separate rules for a smaller, equal or larger target (resume, skip, overwrite, rename, ask)
 - **Skiplists / priorities:** wildcards and regex, e.g. `.sfv`/`.nfo` first, `Sample` last
@@ -78,7 +80,7 @@ dotnet test                       # unit tests incl. an in-process FTP server (T
                                   # and headless UI tests (drag & drop, mouse buttons)
 ```
 
-Integration tests on Ubuntu against two real vsftpd servers (FTPS with `require_ssl_reuse`, FXP, resume):
+Integration tests on Ubuntu against two real vsftpd servers (FTPS with `require_ssl_reuse`, FXP, resume) and an OpenSSH server (SFTP, relay between FTP and SFTP):
 
 ```bash
 docker compose -f tests/DackelFxp.IntegrationTests/docker/docker-compose.yml up --build --abort-on-container-exit --exit-code-from tests
@@ -93,7 +95,8 @@ dotnet run --project tools/DackelFxp.DevServer
 ## Project structure
 
 ```
-src/DackelFxp.Ftp     Protocol stack (FtpClient, FxpTransfer, listing parsers) – no UI dependencies
+src/DackelFxp.Ftp     Protocol stack (FtpClient, FxpTransfer, listing parsers, IRemoteClient) – no UI dependencies
+src/DackelFxp.Sftp    SFTP client on top of SSH.NET, behind the same IRemoteClient interface
 src/DackelFxp.Core    Sites, encryption, connection pool, queue/transfer engine, rules, scheduler, tools
 src/DackelFxp.App     Avalonia UI (MVVM)
 tests/                Unit and integration tests
@@ -102,7 +105,8 @@ tools/                Dev FTP server, icon generator, release script
 
 ## Known limitations
 
-- No SFTP and no proxy/bouncer support
+- No proxy/bouncer support; SFTP has no SSH agent (Pageant/ssh-agent) support
+- Raw and custom commands (`SITE ...`) only work on FTP sites
 - Secure FXP (SSCN/CPSV) is tested against the built-in test server, but not against real glftpd/drftpd/ioFTPD servers
 - FXP transfers show no byte progress, only the elapsed time (the data flows directly between the servers)
 - No import of FlashFXP sites (`Sites.dat`)

@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- SFTP on top of SSH.NET; exposes the same IRemoteClient as the own FTP stack. -->
+  <ItemGroup>
+    <ProjectReference Include="..\DackelFxp.Ftp\DackelFxp.Ftp.csproj" />
+    <PackageReference Include="SSH.NET" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="DackelFxp.Core.Tests" />
+  </ItemGroup>
+</Project>

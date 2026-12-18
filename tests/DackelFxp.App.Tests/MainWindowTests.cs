@@ -245,6 +245,41 @@ public class MainWindowTests
     }
 
     [AvaloniaFact]
+    public async Task Site_Manager_Switches_Fields_And_Port_With_The_Protocol()
+    {
+        await using var ui = await UiFixture.CreateAsync();
+        ui.Services.Sites.AddOrUpdate(new Site { Name = "Protocol test", Host = "files.example.org", Port = 21 });
+        var vm = new SiteManagerViewModel(ui.Services);
+        var window = new DackelFxp.App.Views.Dialogs.SiteManagerWindow { DataContext = vm, Width = 960, Height = 700 };
+        window.Show();
+        vm.SelectedNode = vm.Roots.SelectMany(Flatten).First(n => n.Site?.Name == "Protocol test");
+        Dispatcher.UIThread.RunJobs();
+
+        var port = window.FindControl<NumericUpDown>("PortBox")!;
+        var keyFile = window.FindControl<TextBox>("KeyFileBox")!;
+        Assert.Equal(21, (int)port.Value!);
+        Assert.False(keyFile.IsEffectivelyVisible);
+
+        vm.Protocol = SiteProtocol.Sftp;
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal(22, vm.EditSite!.Port);
+        Assert.Equal(22, (int)port.Value!);
+        Assert.True(keyFile.IsEffectivelyVisible);
+#pragma warning disable CS0618 // Bitmap.Save(string): simple PNG output is enough here
+        if (Environment.GetEnvironmentVariable("DACKELFXP_SHOTS") is { } folder)
+            window.CaptureRenderedFrame()?.Save(Path.Combine(folder, "site-manager-sftp.png"));
+#pragma warning restore CS0618
+
+        vm.Protocol = SiteProtocol.Ftp;
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal(21, (int)port.Value!);
+        Assert.False(keyFile.IsEffectivelyVisible);
+        window.Close();
+
+        static IEnumerable<SiteTreeNode> Flatten(SiteTreeNode node) => node.Children.SelectMany(Flatten).Prepend(node);
+    }
+
+    [AvaloniaFact]
     public async Task Middle_Click_Goes_Up_One_Folder()
     {
         await using var ui = await UiFixture.CreateAsync();

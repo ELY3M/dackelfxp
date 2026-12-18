@@ -156,7 +156,7 @@ public sealed class RemoteBrowser(ConnectionManager connections, Site site) : IB
         else await conn.Client.DeleteFileAsync(path, ct).ConfigureAwait(false);
     }
 
-    private static async Task DeleteTreeAsync(DackelFxp.Ftp.FtpClient client, string path, CancellationToken ct)
+    private static async Task DeleteTreeAsync(IRemoteClient client, string path, CancellationToken ct)
     {
         foreach (var item in await client.ListAsync(path, ct).ConfigureAwait(false))
         {
@@ -181,14 +181,20 @@ public sealed class RemoteBrowser(ConnectionManager connections, Site site) : IB
         await conn.Client.SetPermissionsAsync(path, mode, ct).ConfigureAwait(false);
     }
 
-    /// <summary>Runs raw commands (e.g. SITE ...) and returns all reply lines.</summary>
+    /// <summary>Raw commands (SITE ...) exist only in FTP.</summary>
+    public bool SupportsRawCommands => !site.IsSftp;
+
+    /// <summary>Runs raw commands (e.g. SITE ...) and returns all reply lines. FTP only.</summary>
     public async Task<IReadOnlyList<string>> ExecuteAsync(IEnumerable<string> commands, CancellationToken ct)
     {
+        if (!SupportsRawCommands)
+            throw new InvalidOperationException(Lang.T("FTP-Befehle sind bei SFTP-Verbindungen nicht möglich", "FTP commands are not available on SFTP connections"));
         await using var conn = await connections.RentAsync(site, ct).ConfigureAwait(false);
+        var client = (FtpClient)conn.Client;
         var output = new List<string>();
         foreach (var command in commands)
         {
-            foreach (var reply in await conn.Client.ExecuteRawAsync(command, ct).ConfigureAwait(false))
+            foreach (var reply in await client.ExecuteRawAsync(command, ct).ConfigureAwait(false))
                 output.AddRange(reply.Lines);
         }
         return output;

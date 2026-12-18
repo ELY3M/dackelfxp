@@ -1,6 +1,8 @@
-# One vsftpd reachable from the host (Windows): FTP on 127.0.0.1:2221, passive ports 30000-30019.
+# One vsftpd and one OpenSSH reachable from the host (Windows): FTP on 127.0.0.1:2221 (passive ports 30000-30019),
+# SFTP on 127.0.0.1:2222 (user dackel/dackel).
 #   docker compose -f tests/DackelFxp.IntegrationTests/docker/docker-compose.host.yml up -d --build
-#   DACKELFXP_IT_A=127.0.0.1:2221 DACKELFXP_IT_NO_ACTIVE=1 dotnet test --project tests/DackelFxp.IntegrationTests
+#   DACKELFXP_IT_A=127.0.0.1:2221 DACKELFXP_IT_NO_ACTIVE=1 DACKELFXP_IT_SFTP=127.0.0.1:2222 DACKELFXP_IT_SFTP_PASSWORD=dackel \
+#   DACKELFXP_IT_SFTP_DIR=/home/dackel/upload dotnet test --project tests/DackelFxp.IntegrationTests
 services:
   ftp-host:
     build: ./vsftpd
@@ -9,3 +11,8 @@ services:
     ports:
       - "2221:21"
       - "30000-30019:30000-30019"
+  sftp-host:
+    build: ./openssh
+    init: true
+    ports:
+      - "2222:22"

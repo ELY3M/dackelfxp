@@ -35,6 +35,7 @@ public sealed partial class SiteManagerViewModel : ObservableObject
     public IReadOnlyList<string> Groups => _services.Sites.Groups.Order().ToList();
     public IReadOnlyList<string> SkipLists => [.. _services.Settings.Current.SkipLists.Select(s => s.Name)];
 
+    public static SiteProtocol[] Protocols { get; } = Enum.GetValues<SiteProtocol>();
     public static FtpTlsMode[] TlsModes { get; } = Enum.GetValues<FtpTlsMode>();
     public static TlsVersion[] TlsVersions { get; } = Enum.GetValues<TlsVersion>();
     public static FtpDataMode[] DataModes { get; } = Enum.GetValues<FtpDataMode>();
@@ -56,6 +57,59 @@ public sealed partial class SiteManagerViewModel : ObservableObject
     [ObservableProperty] public partial Bookmark? SelectedBookmark { get; set; }
 
     public bool HasSite => EditSite is not null;
+
+    /// <summary>Protocol of the edited site; switching also moves the port between the defaults (21/990 and 22).</summary>
+    public SiteProtocol Protocol
+    {
+        get => EditSite?.Protocol ?? SiteProtocol.Ftp;
+        set
+        {
+            if (EditSite is not { } site || site.Protocol == value) return;
+            site.Protocol = value;
+            if (value == SiteProtocol.Sftp && site.Port is 21 or 990) site.Port = 22;
+            else if (value == SiteProtocol.Ftp && site.Port == 22) site.Port = site.TlsMode == FtpTlsMode.Implicit ? 990 : 21;
+            OnPropertyChanged(nameof(Port));
+            OnPropertyChanged(nameof(Protocol));
+            OnPropertyChanged(nameof(IsSftp));
+            OnPropertyChanged(nameof(IsFtp));
+        }
+    }
+
+    /// <summary>Port of the edited site (its own property, so the field follows protocol switches).</summary>
+    public decimal? Port
+    {
+        get => EditSite?.Port;
+        set
+        {
+            if (EditSite is not { } site || value is not { } port || site.Port == (int)port) return;
+            site.Port = (int)port;
+            OnPropertyChanged();
+        }
+    }
+
+    public bool IsSftp => EditSite?.IsSftp == true;
+    public bool IsFtp => EditSite is { IsSftp: false };
+
+    partial void OnEditSiteChanged(Site? value)
+    {
+        OnPropertyChanged(nameof(Port));
+        OnPropertyChanged(nameof(Protocol));
+        OnPropertyChanged(nameof(IsSftp));
+        OnPropertyChanged(nameof(IsFtp));
+    }
+
+    [RelayCommand]
+    private async Task BrowseKeyAsync()
+    {
+        if (EditSite is not { } site) return;
+        var path = await _services.Dialogs.PickOpenFileAsync(Lang.T("Privaten Schlüssel wählen", "Choose private key"), "*");
+        if (path is null || EditSite != site) return;
+        site.PrivateKeyPath = path;
+        KeyPathChanged?.Invoke(path);
+    }
+
+    /// <summary>The key file was chosen in the file picker (the site itself raises no change events).</summary>
+    public event Action<string>? KeyPathChanged;
 
     /// <summary>Set by the window to close with a result.</summary>
     public Action<SiteManagerResult?>? Close { get; set; }
@@ -140,6 +194,7 @@ public sealed partial class SiteManagerViewModel : ObservableObject
         copy.Id = Guid.NewGuid();
         copy.Name += Lang.T(" (Kopie)", " (copy)");
         copy.TrustedCertificate = null;
+        copy.TrustedHostKey = null;
         _services.Sites.AddOrUpdate(copy);
         Rebuild(copy.Id);
     }
@@ -185,19 +240,25 @@ public sealed partial class QuickConnectViewModel : ObservableObject
     }
 
     public IReadOnlyList<string> History { get; }
+    public static SiteProtocol[] Protocols { get; } = Enum.GetValues<SiteProtocol>();
     public static FtpTlsMode[] TlsModes { get; } = Enum.GetValues<FtpTlsMode>();
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsFtp))]
+    public partial SiteProtocol Protocol { get; set; } = SiteProtocol.Ftp;
+    public bool IsFtp => Protocol == SiteProtocol.Ftp;
 
     [ObservableProperty] public partial string Host { get; set; } = "";
     [ObservableProperty] public partial int Port { get; set; } = 21;
-    [ObservableProperty] public partial string User { get; set; } = "anonymous";
+    [ObservableProperty] public partial string User { get; set; } = "";
     [ObservableProperty] public partial string Password { get; set; } = "";
     [ObservableProperty] public partial FtpTlsMode TlsMode { get; set; } = FtpTlsMode.Explicit;
     [ObservableProperty] public partial string? SelectedHistory { get; set; }
 
     public Action<Site?>? Close { get; set; }
 
-    /// <summary>History entry without password: "tls|user@host:port".</summary>
-    public string HistoryKey => $"{TlsMode}|{User}@{Host}:{Port}";
+    /// <summary>History entry without password: "tls|user@host:port", for SFTP "Sftp|user@host:port".</summary>
+    public string HistoryKey => $"{(Protocol == SiteProtocol.Sftp ? "Sftp" : TlsMode.ToString())}|{User}@{Host}:{Port}";
 
     partial void OnSelectedHistoryChanged(string? value)
     {
@@ -206,10 +267,24 @@ public sealed partial class QuickConnectViewModel : ObservableObject
         var at = value.LastIndexOf('@');
         var colon = value.LastIndexOf(':');
         if (bar < 0 || at < 0 || colon < at) return;
-        if (Enum.TryParse<FtpTlsMode>(value[..bar], out var tls)) TlsMode = tls;
+        if (value[..bar] == "Sftp") Protocol = SiteProtocol.Sftp;
+        else if (Enum.TryParse<FtpTlsMode>(value[..bar], out var tls))
+        {
+            Protocol = SiteProtocol.Ftp;
+            TlsMode = tls;
+        }
         User = value[(bar + 1)..at];
         Host = value[(at + 1)..colon];
         if (int.TryParse(value[(colon + 1)..], out var port)) Port = port;
+    }
+
+    partial void OnProtocolChanged(SiteProtocol value)
+    {
+        if (value == SiteProtocol.Sftp)
+        {
+            if (Port is 21 or 990) Port = 22;
+        }
+        else if (Port == 22) Port = TlsMode == FtpTlsMode.Implicit ? 990 : 21;
     }
 
     partial void OnTlsModeChanged(FtpTlsMode value)
@@ -229,6 +304,7 @@ public sealed partial class QuickConnectViewModel : ObservableObject
             Port = Port,
             User = User,
             Password = Password,
+            Protocol = Protocol,
             TlsMode = TlsMode,
         });
     }

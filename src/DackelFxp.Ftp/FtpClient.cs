@@ -16,7 +16,7 @@ namespace DackelFxp.Ftp;
 /// High-level FTP/FTPS client. One instance = one control connection.
 /// All public operations are serialized; FXP drives two clients via <see cref="FxpTransfer"/>.
 /// </summary>
-public sealed class FtpClient : IAsyncDisposable
+public sealed class FtpClient : IRemoteClient
 {
     private static readonly Encoding Latin1 = Encoding.Latin1;
 
@@ -238,6 +238,9 @@ public sealed class FtpClient : IAsyncDisposable
 
     public Task MakeDirectoryAsync(string path, CancellationToken ct = default) =>
         RunAsync(() => EnsureAsync("MKD " + path, ct), ct);
+
+    public Task<bool> TryMakeDirectoryAsync(string path, CancellationToken ct = default) =>
+        RunAsync(async () => (await _control.ExecuteAsync("MKD " + path, ct).ConfigureAwait(false)).IsSuccess, ct);
 
     public Task RemoveDirectoryAsync(string path, CancellationToken ct = default) =>
         RunAsync(() => EnsureAsync("RMD " + path, ct), ct);

@@ -20,8 +20,8 @@ public sealed class FtpOptions
 {
     public required string Host { get; init; }
     public int Port { get; init; } = 21;
-    public string User { get; init; } = "anonymous";
-    public string Password { get; init; } = "dackelfxp@";
+    public string User { get; init; } = "";
+    public string Password { get; init; } = "";
 
     public FtpTlsMode TlsMode { get; init; } = FtpTlsMode.None;
     /// <summary>Encrypt data connections (PROT P). Only relevant with TLS.</summary>
