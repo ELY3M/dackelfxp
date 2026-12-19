@@ -359,6 +359,39 @@ public sealed class SftpTests : IAsyncLifetime
         }
     }
 
+    [Fact]
+    public async Task Browse_Reports_Entry_Count_And_Resolves_A_Parent_Without_Changing_The_Client_Directory()
+    {
+        RequireServer();
+        await using var client = Client();
+        await client.ConnectAsync(Ct);
+        var originalDirectory = client.WorkingDirectory;
+        var folder = $"{_dir}/with spaces";
+        await client.MakeDirectoryAsync(folder, Ct);
+        using var content = new MemoryStream([1, 2, 3]);
+        await client.UploadAsync(content, $"{folder}/sample.txt", ct: Ct);
+
+        var counts = new ListingProgress();
+        var (path, items) = await client.BrowseAsync(folder, counts, Ct);
+        Assert.Equal(folder, path);
+        Assert.Equal("sample.txt", Assert.Single(items).Name);
+        Assert.Equal(new[] { 1 }, counts.Counts);
+        Assert.Equal(originalDirectory, client.WorkingDirectory);
+        Assert.Equal(_dir, (await client.BrowseAsync($"{folder}/..", null, Ct)).Path);
+
+        var empty = $"{_dir}/empty";
+        await client.MakeDirectoryAsync(empty, Ct);
+        var result = await client.BrowseAsync(empty, null, Ct);
+        Assert.Equal(empty, result.Path);
+        Assert.Empty(result.Items);
+    }
+
+    private sealed class ListingProgress : IProgress<int>
+    {
+        public List<int> Counts { get; } = [];
+        public void Report(int value) => Counts.Add(value);
+    }
+
     private static async Task RunAsync(TransferEngine engine)
     {
         var done = new TaskCompletionSource();

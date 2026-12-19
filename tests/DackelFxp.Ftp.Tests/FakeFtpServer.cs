@@ -63,6 +63,8 @@ public sealed class FakeFtpServer : IAsyncDisposable
     public string? RequiredPassword { get; set; }
     /// <summary>Delay per RETR to make transfers overlap (concurrency tests).</summary>
     public TimeSpan RetrDelay { get; set; }
+    /// <summary>Delay between 64 KiB chunks in a download (progress tests).</summary>
+    public TimeSpan RetrChunkDelay { get; set; }
     private int _activeRetr;
     private int _maxActiveRetr;
     /// <summary>Highest number of RETR transfers that ran at the same time.</summary>
@@ -413,7 +415,17 @@ public sealed class FakeFtpServer : IAsyncDisposable
                         try
                         {
                             if (server.RetrDelay > TimeSpan.Zero) await Task.Delay(server.RetrDelay, ct);
-                            await data.WriteAsync(bytes.AsMemory((int)Math.Min(_rest, bytes.Length)), ct);
+                            var remaining = bytes.AsMemory((int)Math.Min(_rest, bytes.Length));
+                            if (server.RetrChunkDelay > TimeSpan.Zero)
+                            {
+                                while (remaining.Length > 64 * 1024)
+                                {
+                                    await data.WriteAsync(remaining[..(64 * 1024)], ct);
+                                    remaining = remaining[(64 * 1024)..];
+                                    await Task.Delay(server.RetrChunkDelay, ct);
+                                }
+                            }
+                            await data.WriteAsync(remaining, ct);
                         }
                         finally
                         {

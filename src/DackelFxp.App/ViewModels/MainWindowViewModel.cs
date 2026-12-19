@@ -35,6 +35,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
         // Posted: the request comes from a dialog that is still closing. Closing the main window from within
         // leaves the application running without a window.
         Updates = new UpdateViewModel(services) { RestartRequested = () => Dispatcher.UIThread.Post(() => CloseRequested?.Invoke()) };
+        foreach (var pane in CommandBar.Targets)
+            pane.PropertyChanged += (_, args) =>
+            {
+                if (args.PropertyName == nameof(BrowserPaneViewModel.CustomCommands)) RefreshCommandMenu();
+            };
 
         Lang.Changed += () => Dispatcher.UIThread.Post(OnLanguageChanged);
 
@@ -65,6 +70,26 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     public BrowserPaneViewModel ActivePane => Left.IsActive ? Left : Right;
 
+    private BrowserPaneViewModel? CommandPane => ActivePane.IsRemote ? ActivePane
+        : ActivePane.Other is { IsRemote: true } other ? other : null;
+
+    public IReadOnlyList<FtpCommandInfo> BuiltInCommands => CommandPane?.Site?.Protocol switch
+    {
+        SiteProtocol.Sftp => FtpCommandReference.MenuEntries.Where(entry => FtpCommandReference.IsSftpListing(entry.Command)).ToList(),
+        SiteProtocol.Ftp => FtpCommandReference.MenuEntries,
+        _ => [],
+    };
+
+    public IReadOnlyList<CustomCommand> SavedMenuCommands => CommandPane is { } pane
+        ? pane.CustomCommands.Where(command => pane.Site?.IsSftp != true || FtpCommandReference.IsSftpListing(command.Commands)).ToList()
+        : [];
+
+    public bool HasBuiltInCommands => BuiltInCommands.Count != 0;
+    public bool HasSavedMenuCommands => SavedMenuCommands.Count != 0;
+    public string CommandMenuTarget => CommandPane is { } pane
+        ? Lang.T($"Befehle für {pane.Title}", $"Commands for {pane.Title}")
+        : Lang.T("Keine Site verbunden", "No site connected");
+
     /// <summary>Raised when the app should close (e.g. after the queue finished).</summary>
     public event Action? CloseRequested;
 
@@ -73,6 +98,16 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Left.IsActive = pane == Left;
         Right.IsActive = pane == Right;
         OnPropertyChanged(nameof(ActivePane));
+        RefreshCommandMenu();
+    }
+
+    private void RefreshCommandMenu()
+    {
+        OnPropertyChanged(nameof(BuiltInCommands));
+        OnPropertyChanged(nameof(SavedMenuCommands));
+        OnPropertyChanged(nameof(HasBuiltInCommands));
+        OnPropertyChanged(nameof(HasSavedMenuCommands));
+        OnPropertyChanged(nameof(CommandMenuTarget));
     }
 
     public async Task InitializeAsync()
@@ -308,6 +343,68 @@ public sealed partial class MainWindowViewModel : ObservableObject
     }
 
     [RelayCommand]
+    private void OpenCommandLibrary() => _services.Dialogs.ShowText(
+        Lang.T("FTP-Befehlsbibliothek", "FTP command library"), FtpCommandReference.HelpText());
+
+    [RelayCommand]
+    private Task RunSavedMenuCommandAsync(CustomCommand command) =>
+        CommandPane is { } pane && SavedMenuCommands.Contains(command)
+            ? pane.RunCustomCommandCommand.ExecuteAsync(command) : Task.CompletedTask;
+
+    [RelayCommand]
+    private async Task RunBuiltInCommandAsync(FtpCommandInfo entry)
+    {
+        if (CommandPane is not { } pane || !BuiltInCommands.Contains(entry)) return;
+        var browser = pane.Browser;
+        var directory = pane.CurrentPath;
+        switch (entry.Command)
+        {
+            case "CWD":
+                var path = await _services.Dialogs.PromptAsync("CWD", Lang.T("Ordnerpfad", "Folder path"), directory);
+                if (!string.IsNullOrWhiteSpace(path) && ReferenceEquals(browser, pane.Browser))
+                    await pane.NavigateAsync(browser.Combine(directory, path.Trim()));
+                return;
+            case "CDUP":
+                await pane.NavigateAsync(browser.GetParent(directory));
+                return;
+            case "MKD":
+                await pane.MakeDirectoryCommand.ExecuteAsync(null);
+                return;
+            case "RNFR / RNTO":
+                await pane.RenameCommand.ExecuteAsync(null);
+                return;
+            case "SITE CHMOD":
+                await pane.ChmodCommand.ExecuteAsync(null);
+                return;
+            case "DELE" or "RMD":
+                var selected = pane.Selection.Count == 1 ? pane.Selection[0] : null;
+                if (selected is null || selected.IsDirectory != (entry.Command == "RMD") || !EntryName.IsSafeRemote(selected.Name))
+                {
+                    await _services.Dialogs.ShowMessageAsync(entry.Command, entry.Command == "RMD"
+                        ? Lang.T("Wähle einen leeren Ordner.", "Select one empty folder.")
+                        : Lang.T("Wähle eine Datei.", "Select one file."));
+                    return;
+                }
+                var target = browser.Combine(directory, selected.Name);
+                if (await _services.Dialogs.ConfirmAsync(entry.Command,
+                        Lang.T($"'{target}' auf {pane.Title} löschen?", $"Delete '{target}' on {pane.Title}?")) &&
+                    ReferenceEquals(browser, pane.Browser))
+                {
+                    await pane.SendCommandsAsync([$"{entry.Command} {target}"]);
+                    if (ReferenceEquals(browser, pane.Browser) && pane.CurrentPath == directory) await pane.RefreshAsync();
+                }
+                return;
+        }
+
+        var template = entry.Command == "SITE" ? "SITE %1" : entry.Template;
+        await pane.RunCustomCommandCommand.ExecuteAsync(new CustomCommand
+        {
+            Name = entry.Command, Commands = template,
+            AskForParameter = template.Contains("%1", StringComparison.Ordinal),
+        });
+    }
+
+    [RelayCommand]
     private void SetLanguage(string code)
     {
         _services.Settings.Current.Language = code;
@@ -325,6 +422,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Log.RefreshTexts();
         Statistics.RefreshTexts();
         Updates.RefreshTexts();
+        CommandBar.RefreshCommandHint();
+        RefreshCommandMenu();
     }
 
     [RelayCommand]

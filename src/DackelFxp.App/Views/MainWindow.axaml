@@ -3,6 +3,8 @@
         xmlns:vm="using:DackelFxp.App.ViewModels"
         xmlns:views="using:DackelFxp.App.Views"
         xmlns:sites="using:DackelFxp.Core.Sites"
+        xmlns:services="using:DackelFxp.App.Services"
+        xmlns:settings="using:DackelFxp.Core.Settings"
         x:Class="DackelFxp.App.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
         Title="DackelFXP"
@@ -51,12 +53,36 @@
           <MenuItem Header="{DynamicResource Menu_SaveQueue}" Command="{Binding Queue.SaveCommand}" />
           <MenuItem Header="{DynamicResource Menu_LoadQueue}" Command="{Binding Queue.LoadCommand}" />
         </MenuItem>
+        <MenuItem x:Name="CommandsMenu" Header="{DynamicResource Menu_Commands}">
+          <MenuItem Header="{Binding CommandMenuTarget}" IsEnabled="False" />
+          <MenuItem x:Name="BuiltInMenu" Header="{DynamicResource Cmd_BuiltIn}" ItemsSource="{Binding BuiltInCommands}"
+                    IsEnabled="{Binding HasBuiltInCommands}">
+            <MenuItem.ItemContainerTheme>
+              <ControlTheme TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}" x:DataType="services:FtpCommandInfo">
+                <Setter Property="Header" Value="{Binding Label}" />
+                <Setter Property="Command" Value="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).RunBuiltInCommandCommand}" />
+                <Setter Property="CommandParameter" Value="{Binding}" />
+              </ControlTheme>
+            </MenuItem.ItemContainerTheme>
+          </MenuItem>
+          <MenuItem x:Name="SavedCommandsMenu" Header="{DynamicResource Cmd_Custom}" ItemsSource="{Binding SavedMenuCommands}"
+                    IsEnabled="{Binding HasSavedMenuCommands}">
+            <MenuItem.ItemContainerTheme>
+              <ControlTheme TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}" x:DataType="settings:CustomCommand">
+                <Setter Property="Header" Value="{Binding Name}" />
+                <Setter Property="Command" Value="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).RunSavedMenuCommandCommand}" />
+                <Setter Property="CommandParameter" Value="{Binding}" />
+              </ControlTheme>
+            </MenuItem.ItemContainerTheme>
+          </MenuItem>
+          <Separator />
+          <MenuItem Header="{DynamicResource Menu_CommandLine}" InputGesture="Ctrl+K" Command="{Binding FocusCommandLineCommand}" />
+          <MenuItem Header="{DynamicResource Cmd_Reference}" Command="{Binding OpenCommandLibraryCommand}" />
+        </MenuItem>
         <MenuItem Header="{DynamicResource Menu_Tools}">
           <MenuItem Header="{DynamicResource Menu_Compare}" InputGesture="Ctrl+M" Command="{Binding CompareFoldersCommand}" />
           <MenuItem Header="{DynamicResource Menu_ClearCompare}" Command="{Binding ClearCompareCommand}" />
           <MenuItem Header="{DynamicResource Menu_QueueDifferences}" Command="{Binding TransferDifferencesCommand}" />
-          <Separator />
-          <MenuItem Header="{DynamicResource Menu_CommandLine}" InputGesture="Ctrl+K" Command="{Binding FocusCommandLineCommand}" />
           <Separator />
           <MenuItem Header="{DynamicResource Menu_Settings}" InputGesture="Ctrl+O" Command="{Binding OpenSettingsCommand}" />
           <MenuItem Header="{DynamicResource Menu_Language}">

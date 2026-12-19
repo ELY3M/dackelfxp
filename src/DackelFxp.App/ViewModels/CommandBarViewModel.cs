@@ -22,7 +22,9 @@ public sealed partial class CommandBarViewModel : ObservableObject
         {
             pane.PropertyChanged += (_, e) =>
             {
-                if (e.PropertyName == nameof(BrowserPaneViewModel.Browser)) OnPropertyChanged(nameof(CustomCommands));
+                if (e.PropertyName != nameof(BrowserPaneViewModel.Browser)) return;
+                OnPropertyChanged(nameof(CustomCommands));
+                RefreshCommandHint();
             };
         }
     }
@@ -30,10 +32,31 @@ public sealed partial class CommandBarViewModel : ObservableObject
     public IReadOnlyList<BrowserPaneViewModel> Targets { get; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CustomCommands))]
+    [NotifyPropertyChangedFor(nameof(CustomCommands), nameof(CommandHint), nameof(HasCommandHint))]
     public partial BrowserPaneViewModel? Target { get; set; }
 
-    [ObservableProperty] public partial string CommandText { get; set; } = "";
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CommandHint), nameof(HasCommandHint))]
+    public partial string CommandText { get; set; } = "";
+
+    public string CommandHint => FtpCommandReference.Suggest(CommandText, IsSftpTarget).Hint;
+    public bool HasCommandHint => CommandHint.Length > 0;
+
+    private bool IsSftpTarget => (Target is { IsRemote: true } ? Target : Targets.FirstOrDefault(pane => pane.IsRemote))
+        ?.Site?.IsSftp == true;
+
+    public void RefreshCommandHint()
+    {
+        OnPropertyChanged(nameof(CommandHint));
+        OnPropertyChanged(nameof(HasCommandHint));
+    }
+
+    public bool CompleteCommand()
+    {
+        if (FtpCommandReference.Suggest(CommandText, IsSftpTarget).Completion is not { } completion) return false;
+        CommandText = completion;
+        return true;
+    }
 
     public IReadOnlyList<CustomCommand> CustomCommands => Target?.CustomCommands ?? [];
 

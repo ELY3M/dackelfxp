@@ -17,6 +17,10 @@
     <Style Selector="TextBlock.name.diff">
       <Setter Property="Foreground" Value="Orange" />
     </Style>
+    <Style Selector="TextBlock.name.unavailable">
+      <Setter Property="Foreground" Value="{DynamicResource UnavailableDriveBrush}" />
+      <Setter Property="ToolTip.Tip" Value="{DynamicResource Pane_DriveUnavailable}" />
+    </Style>
     <Style Selector="TextBlock.name.same">
       <Setter Property="Opacity" Value="0.5" />
     </Style>
@@ -115,7 +119,8 @@
               <StackPanel Orientation="Horizontal" Spacing="6" Margin="6,0">
                 <PathIcon Width="14" Height="14" Data="{Binding IconKey, Converter={x:Static conv:IconConverter.Instance}}" Foreground="{Binding IconBrush}" />
                 <TextBlock Text="{Binding Name}" VerticalAlignment="Center" Classes="name"
-                           Classes.only="{Binding IsCompareOnly}" Classes.diff="{Binding IsCompareDifferent}" Classes.same="{Binding IsCompareSame}" />
+                           Classes.only="{Binding IsCompareOnly}" Classes.diff="{Binding IsCompareDifferent}" Classes.same="{Binding IsCompareSame}"
+                           Classes.unavailable="{Binding IsDriveUnavailable}" />
               </StackPanel>
             </DataTemplate>
           </DataGridTemplateColumn.CellTemplate>

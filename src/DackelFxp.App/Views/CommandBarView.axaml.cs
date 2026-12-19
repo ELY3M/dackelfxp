@@ -19,12 +19,15 @@ public partial class CommandBarView : UserControl
             _vm = DataContext as CommandBarViewModel;
             if (_vm is not null) _vm.FocusRequested += FocusInput;
         };
-        // Up/Down browse the command history.
+        // Up/Down browse history. Tab accepts a completion at the end of the field.
         Input.AddHandler(KeyDownEvent, (_, e) =>
         {
             if (_vm is null) return;
             if (e.Key == Key.Up) { _vm.HistoryUp(); e.Handled = true; }
             else if (e.Key == Key.Down) { _vm.HistoryDown(); e.Handled = true; }
+            else if (e.Key == Key.Tab && e.KeyModifiers == KeyModifiers.None && Input.CaretIndex == Input.Text?.Length &&
+                     Input.SelectionStart == Input.SelectionEnd)
+                e.Handled = _vm.CompleteCommand();
             if (e.Handled) Input.CaretIndex = Input.Text?.Length ?? 0;
         }, RoutingStrategies.Tunnel);
     }

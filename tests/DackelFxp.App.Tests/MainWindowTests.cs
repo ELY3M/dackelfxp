@@ -3,12 +3,16 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Media;
+using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using DackelFxp.App.Services;
 using DackelFxp.App.ViewModels;
 using DackelFxp.App.Views;
+using DackelFxp.Core.Browsing;
 using DackelFxp.Core.Queue;
+using DackelFxp.Core.Settings;
 using DackelFxp.Core.Sites;
 using DackelFxp.Ftp;
 using DackelFxp.Ftp.Tests;
@@ -133,6 +137,174 @@ public sealed class UiFixture : IAsyncDisposable
 
 public class MainWindowTests
 {
+    [AvaloniaFact]
+    public async Task Up_From_A_Windows_Root_Shows_All_Drive_Letters_And_Marks_Unavailable_Drives()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows drive list");
+        await using var ui = await UiFixture.CreateAsync();
+        var pane = ui.Vm.Right;
+        var root = Path.GetPathRoot(ui.LocalDir)!;
+        await pane.NavigateAsync(root);
+        await pane.UpCommand.ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Empty(pane.CurrentPath);
+        Assert.False(pane.IsBusy);
+        Assert.Equal(Directory.GetLogicalDrives().Order(StringComparer.OrdinalIgnoreCase), pane.Items.Select(entry => entry.Name));
+        Assert.All(pane.Items, entry =>
+        {
+            Assert.True(entry.IsDrive);
+            Assert.Empty(entry.SizeText);
+            Assert.Empty(entry.Owner);
+        });
+
+        // Use a synthetic row to verify the style without requiring an unavailable device on the test machine.
+        var unavailable = new FileEntryViewModel(new BrowserEntry("Test drive", true, -1, null), isDrive: true)
+        {
+            IsDriveUnavailable = true,
+        };
+        pane.Items.Add(unavailable);
+        ui.Window.RequestedThemeVariant = ThemeVariant.Dark;
+        var grid = ui.Pane(left: false).Grid;
+        grid.ScrollIntoView(unavailable, grid.Columns[0]);
+        ui.Window.UpdateLayout();
+        var label = Assert.Single(grid.GetVisualDescendants().OfType<TextBlock>(),
+            text => text.DataContext == unavailable && text.Classes.Contains("name"));
+        Assert.Equal(Color.Parse("#FF7D86"), Assert.IsAssignableFrom<ISolidColorBrush>(label.Foreground).Color);
+        Assert.False(string.IsNullOrWhiteSpace(ToolTip.GetTip(label) as string));
+
+        await pane.OpenAsync(Assert.Single(pane.Items, entry => entry.Name == root));
+        Assert.Equal(root, pane.CurrentPath);
+    }
+
+    [AvaloniaFact]
+    public async Task Top_Commands_Menu_Runs_Built_In_And_Site_Specific_Commands_On_The_Active_Pane()
+    {
+        await using var secondServer = new FakeFtpServer();
+        secondServer.Files["/right-only.txt"] = [1];
+        var secondSite = new Site { Name = "Second site", Host = "127.0.0.1", Port = secondServer.Port, TlsMode = FtpTlsMode.None };
+        var saved = new CustomCommand { Name = "Right listing", Commands = "LIST -al", SiteId = secondSite.Id };
+        await using var ui = await UiFixture.CreateAsync(configure: services => services.Settings.Current.CustomCommands = [saved]);
+        ui.Services.Dialogs.Owner = ui.Window;
+        ui.Services.Sites.AddOrUpdate(secondSite);
+        await ui.Vm.Right.ConnectAsync(secondSite);
+        ui.Vm.CommandBar.Target = ui.Vm.Right;
+        ui.Vm.Activate(ui.Vm.Left);
+
+        var commands = ui.Window.FindControl<MenuItem>("CommandsMenu")!;
+        var builtIns = ui.Window.FindControl<MenuItem>("BuiltInMenu")!;
+        var custom = ui.Window.FindControl<MenuItem>("SavedCommandsMenu")!;
+        Assert.False(custom.IsEnabled);
+        commands.IsSubMenuOpen = true;
+        builtIns.IsSubMenuOpen = true;
+        var entries = Assert.IsAssignableFrom<IReadOnlyList<FtpCommandInfo>>(builtIns.ItemsSource);
+        var listIndex = entries.ToList().FindIndex(entry => entry.Command == "LIST -al");
+        await UiFixture.WaitUntilAsync(() => builtIns.ContainerFromIndex(listIndex) is MenuItem { Command: not null });
+        var listItem = Assert.IsType<MenuItem>(builtIns.ContainerFromIndex(listIndex));
+        var runBuiltIn = Assert.IsAssignableFrom<CommunityToolkit.Mvvm.Input.IAsyncRelayCommand>(listItem.Command);
+        await runBuiltIn.ExecuteAsync(listItem.CommandParameter);
+        var listing = Assert.Single(ui.Window.OwnedWindows);
+        Assert.Contains("b.nfo", Assert.IsType<TextBox>(listing.Content).Text);
+        listing.Close();
+        builtIns.IsSubMenuOpen = false;
+
+        ui.Vm.Activate(ui.Vm.Right);
+        Assert.True(custom.IsEnabled);
+        Assert.Same(saved, Assert.Single(Assert.IsAssignableFrom<IReadOnlyList<CustomCommand>>(custom.ItemsSource)));
+        commands.IsSubMenuOpen = true;
+        custom.IsSubMenuOpen = true;
+        await UiFixture.WaitUntilAsync(() => custom.ContainerFromIndex(0) is MenuItem { Command: not null });
+        var savedItem = Assert.IsType<MenuItem>(custom.ContainerFromIndex(0));
+        var runSaved = Assert.IsAssignableFrom<CommunityToolkit.Mvvm.Input.IAsyncRelayCommand>(savedItem.Command);
+        await runSaved.ExecuteAsync(savedItem.CommandParameter);
+        listing = Assert.Single(ui.Window.OwnedWindows);
+        Assert.Contains("right-only.txt", Assert.IsType<TextBox>(listing.Content).Text);
+        listing.Close();
+        commands.IsSubMenuOpen = false;
+
+        await ui.Vm.Right.ConnectLocalCommand.ExecuteAsync(null);
+        await ui.Vm.Left.ConnectLocalCommand.ExecuteAsync(null);
+        Assert.False(builtIns.IsEnabled);
+        Assert.False(custom.IsEnabled);
+    }
+
+    [AvaloniaFact]
+    public async Task Command_Library_Completes_Typed_Commands_And_Executes_A_Listing()
+    {
+        await using var ui = await UiFixture.CreateAsync();
+        ui.Services.Dialogs.Owner = ui.Window;
+        ui.Vm.FocusCommandLineCommand.Execute(null);
+        var bar = ui.Window.GetVisualDescendants().OfType<DackelFxp.App.Views.CommandBarView>().Single();
+        var input = bar.FindControl<TextBox>("Input")!;
+        input.Text = "LI";
+        input.CaretIndex = 2;
+        input.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Tab });
+        Assert.Equal("LIST ", ui.Vm.CommandBar.CommandText);
+
+        input.Text = "LIST -";
+        input.CaretIndex = input.Text.Length;
+        Assert.Contains("-AR", ui.Vm.CommandBar.CommandHint);
+        input.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Tab });
+        Assert.Equal("LIST -al ", ui.Vm.CommandBar.CommandText);
+
+        await ui.Vm.CommandBar.SendCommand.ExecuteAsync(null);
+        var listing = Assert.Single(ui.Window.OwnedWindows);
+        var text = Assert.IsType<TextBox>(listing.Content);
+        Assert.Contains("b.nfo", text.Text);
+        listing.Close();
+
+        ui.Vm.OpenCommandLibraryCommand.Execute(null);
+        var library = Assert.Single(ui.Window.OwnedWindows);
+        Assert.Contains("SITE HELP", Assert.IsType<TextBox>(library.Content).Text);
+        library.Close();
+
+        var sftpHint = FtpCommandReference.Suggest("LIST -", sftp: true);
+        Assert.Equal("LIST -al ", sftpHint.Completion);
+        Assert.Contains("-AR", sftpHint.Hint);
+        Assert.DoesNotContain("-L", sftpHint.Hint);
+    }
+
+    [AvaloniaFact]
+    public async Task Inserting_A_Catalog_Command_Preserves_Saved_Command_Text_Until_Save()
+    {
+        var saved = new CustomCommand { Name = "My commands", Commands = "PWD", SiteId = Guid.NewGuid() };
+        await using var ui = await UiFixture.CreateAsync(configure: services => services.Settings.Current.CustomCommands = [saved]);
+        var settings = new SettingsViewModel(ui.Services);
+        settings.SelectedFtpCommand = settings.AvailableFtpCommands.Single(entry => entry.Command == "CWD");
+        settings.AppendFtpCommandCommand.Execute(null);
+
+        Assert.Equal("PWD", saved.Commands);
+        Assert.False(saved.AskForParameter);
+        Assert.True(settings.SelectedCommand!.AskForParameter);
+        Assert.Equal(["PWD", "CWD /incoming"], settings.SelectedCommand.Expand("/", null, "Test", "/incoming"));
+        await settings.SaveCommand.ExecuteAsync(null);
+        ui.Services.Settings.Load();
+        var reloaded = Assert.Single(ui.Services.Settings.Current.CustomCommands);
+        Assert.Equal(saved.SiteId, reloaded.SiteId);
+        Assert.Equal($"PWD{Environment.NewLine}CWD %1", reloaded.Commands);
+    }
+
+    [AvaloniaFact]
+    public async Task View_Remote_File_Shows_Download_Progress_And_Can_Be_Superseded_By_Navigation()
+    {
+        const string name = "slow-preview.avi";
+        await using var ui = await UiFixture.CreateAsync(server =>
+        {
+            server.RetrChunkDelay = TimeSpan.FromMilliseconds(150);
+            server.Files[$"/incoming/{name}"] = new byte[2_000_000];
+        });
+        SelectRows(ui, left: true, name);
+        var view = ui.Vm.Left.ViewEditCommand.ExecuteAsync(null);
+        await UiFixture.WaitUntilAsync(() => ui.Vm.Left.IsBusy && ui.Vm.Left.StatusText.Contains(name)
+            && ui.Vm.Left.StatusText.Contains(" / ") && ui.Vm.Left.StatusText.Contains("/s")
+            && !ui.Vm.Left.StatusText.Contains($" · {DackelFxp.App.Converters.Formats.Bytes(0)}/s"));
+        Assert.False(view.IsCompleted);
+
+        await ui.Vm.Left.NavigateAsync("/incoming/Release-GRP");
+        await view;
+        Assert.Equal("/incoming/Release-GRP", ui.Vm.Left.CurrentPath);
+        Assert.DoesNotContain(name, ui.Vm.Left.StatusText);
+    }
+
     [AvaloniaFact]
     public async Task Recursive_Search_Finds_Hidden_Files_And_Queues_A_Download_From_The_Result()
     {

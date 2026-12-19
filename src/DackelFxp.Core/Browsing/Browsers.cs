@@ -1,8 +1,10 @@
 using DackelFxp.Ftp;
+using System.Collections.Concurrent;
 using DackelFxp.Core.Connections;
 using DackelFxp.Core.Sites;
 using DackelFxp.Ftp.Listing;
 using DackelFxp.Ftp.Protocol;
+using DackelFxp.Sftp;
 
 namespace DackelFxp.Core.Browsing;
 
@@ -37,6 +39,8 @@ public interface IBrowser
 
 public sealed class LocalBrowser : IBrowser
 {
+    private static readonly ConcurrentDictionary<string, Lazy<Task<bool>>> DriveChecks = new(StringComparer.OrdinalIgnoreCase);
+
     public string Title => "Lokal";
     public Site? Site => null;
     public string Root => OperatingSystem.IsWindows() ? "" : "/";
@@ -48,9 +52,9 @@ public sealed class LocalBrowser : IBrowser
     {
         if (OperatingSystem.IsWindows() && path.Length == 0)
         {
-            IReadOnlyList<BrowserEntry> drives = DriveInfo.GetDrives()
-                .Where(d => d.IsReady)
-                .Select(d => new BrowserEntry(d.Name, true, d.TotalSize - d.TotalFreeSpace, null, Owner: d.VolumeLabel))
+            // Enumerate drive letters without opening the volumes. An offline drive can block a filesystem query.
+            IReadOnlyList<BrowserEntry> drives = Directory.GetLogicalDrives()
+                .Select(root => new BrowserEntry(root, true, -1, null))
                 .ToList();
             return ("", drives);
         }
@@ -83,14 +87,23 @@ public sealed class LocalBrowser : IBrowser
 
     public string Combine(string directory, string name) => directory.Length == 0 ? name : Path.Combine(directory, name);
 
+    /// <summary>Checks availability independently of the drive list, sharing any probe already in flight.</summary>
+    public static Task<bool> IsDriveReadyAsync(string root) => DriveChecks.GetOrAdd(root, static drive =>
+        new Lazy<Task<bool>>(() => Task.Factory.StartNew(() =>
+        {
+            try
+            {
+                return (!OperatingSystem.IsWindows() || !WindowsDriveMapping.IsDisconnected(drive)) && new DriveInfo(drive).IsReady;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+            finally { DriveChecks.TryRemove(drive, out _); }
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default))).Value;
+
     public string GetParent(string path)
     {
         if (path.Length == 0) return "";
-        var parent = Directory.GetParent(path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) is { Length: > 0 } p ? p : path);
-        if (parent is null) return Root;
-        // "C:\" itself: going up shows the drive list.
-        if (OperatingSystem.IsWindows() && Path.GetPathRoot(path) == path) return "";
-        return parent.FullName;
+        // Trimming a drive root to "C:" would turn it into a drive-relative path.
+        return Directory.GetParent(Path.TrimEndingDirectorySeparator(path))?.FullName ?? Root;
     }
 
     public Task CreateDirectoryAsync(string path, CancellationToken ct)
@@ -127,9 +140,17 @@ public sealed class RemoteBrowser(ConnectionManager connections, Site site) : IB
         return await conn.Client.GetWorkingDirectoryAsync(ct).ConfigureAwait(false);
     }
 
-    public async Task<(string Path, IReadOnlyList<BrowserEntry> Entries)> ListAsync(string path, CancellationToken ct)
+    public Task<(string Path, IReadOnlyList<BrowserEntry> Entries)> ListAsync(string path, CancellationToken ct) =>
+        ListAsync(path, progress: null, ct);
+
+    public async Task<(string Path, IReadOnlyList<BrowserEntry> Entries)> ListAsync(string path, IProgress<int>? progress, CancellationToken ct)
     {
         await using var conn = await connections.RentAsync(site, ct).ConfigureAwait(false);
+        if (conn.Client is SftpRemoteClient sftp)
+        {
+            var (actual, items) = await sftp.BrowseAsync(path, progress, ct).ConfigureAwait(false);
+            return (actual, items.Select(ToEntry).ToList());
+        }
         var listing = await conn.Client.ListAsync(path, ct).ConfigureAwait(false);
         IReadOnlyList<BrowserEntry> entries = listing.Select(ToEntry).ToList();
         return (conn.Client.WorkingDirectory, entries);
@@ -191,17 +212,22 @@ public sealed class RemoteBrowser(ConnectionManager connections, Site site) : IB
     public bool SupportsRawCommands => !site.IsSftp;
 
     /// <summary>Runs raw commands (e.g. SITE ...) and returns all reply lines. FTP only.</summary>
-    public async Task<IReadOnlyList<string>> ExecuteAsync(IEnumerable<string> commands, CancellationToken ct)
+    public async Task<IReadOnlyList<string>> ExecuteAsync(IEnumerable<string> commands, string directory, CancellationToken ct)
     {
         if (!SupportsRawCommands)
             throw new InvalidOperationException(Lang.T("FTP-Befehle sind bei SFTP-Verbindungen nicht möglich", "FTP commands are not available on SFTP connections"));
         await using var conn = await connections.RentAsync(site, ct).ConfigureAwait(false);
         var client = (FtpClient)conn.Client;
+        if (directory.Length > 0 && directory != client.WorkingDirectory)
+            await client.ChangeDirectoryAsync(directory, ct).ConfigureAwait(false);
         var output = new List<string>();
         foreach (var command in commands)
         {
-            foreach (var reply in await client.ExecuteRawAsync(command, ct).ConfigureAwait(false))
-                output.AddRange(reply.Lines);
+            if (FtpClient.IsListingCommand(command))
+                output.AddRange(await client.ExecuteListingAsync(command, ct).ConfigureAwait(false));
+            else
+                foreach (var reply in await client.ExecuteRawAsync(command, ct).ConfigureAwait(false))
+                    output.AddRange(reply.Lines);
         }
         return output;
     }

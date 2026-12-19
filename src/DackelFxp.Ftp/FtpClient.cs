@@ -217,6 +217,22 @@ public sealed class FtpClient : IRemoteClient
     public Task<IReadOnlyList<FtpReply>> ExecuteRawAsync(string command, CancellationToken ct = default) =>
         RunAsync(() => _control.ExecuteCollectAsync(command, TimeSpan.FromMilliseconds(400), ct), ct);
 
+    public static string CommandVerb(string command)
+    {
+        var text = command.AsSpan().TrimStart();
+        var end = text.IndexOfAny(' ', '\t');
+        return (end < 0 ? text : text[..end]).ToString().ToUpperInvariant();
+    }
+
+    public static bool IsListingCommand(string command) => CommandVerb(command) is "LIST" or "NLST" or "MLSD";
+
+    public Task<List<string>> ExecuteListingAsync(string command, CancellationToken ct)
+    {
+        if (!IsListingCommand(command) || command.AsSpan().ContainsAny('\r', '\n', '\0'))
+            throw new ArgumentException(Lang.T("Ungültiger Listenbefehl", "Invalid listing command"), nameof(command));
+        return RunAsync(() => WithTlsFallbackAsync(() => ReadListingCoreAsync(command.Trim(), ct), ct), ct);
+    }
+
     /// <summary>Sends NOOP only if the connection is idle; returns false if busy.</summary>
     public async Task<bool> TryKeepAliveAsync(CancellationToken ct = default)
     {

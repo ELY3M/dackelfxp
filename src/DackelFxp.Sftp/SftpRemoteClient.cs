@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Net.Sockets;
 using System.Text;
@@ -173,15 +174,47 @@ public sealed class SftpRemoteClient(SftpOptions options) : IRemoteClient
         {
             if (!string.IsNullOrEmpty(path) && path != WorkingDirectory)
                 await ChangeDirectoryCoreAsync(path, c).ConfigureAwait(false);
-            var items = new List<FtpListItem>();
-            await foreach (var file in Session.ListDirectoryAsync(WorkingDirectory, c).ConfigureAwait(false))
-            {
-                if (file.Name is "." or "..") continue;
-                items.Add(ToItem(file));
-            }
+            var (items, _) = await ReadListingAsync(WorkingDirectory, null, c).ConfigureAwait(false);
             WriteLog(FtpLogKind.Reply, Lang.T($"{items.Count} Einträge", $"{items.Count} entries"));
             return items;
         }, ct);
+
+    public Task<(string Path, List<FtpListItem> Items)> BrowseAsync(string path, IProgress<int>? progress, CancellationToken ct) =>
+        RunAsync("LIST " + path, async c =>
+        {
+            var requested = path.Length == 0 ? WorkingDirectory : FtpPath.Combine(WorkingDirectory, path);
+            var (items, matchesRequestedPath) = await ReadListingAsync(requested, progress, c).ConfigureAwait(false);
+            // SSH.NET already resolves and opens the directory while listing. For a path that
+            // differs from the requested one (or an empty listing), resolve it explicitly.
+            var actual = matchesRequestedPath || requested == WorkingDirectory
+                ? requested : (await Session.GetAsync(requested, c).ConfigureAwait(false)).FullName;
+            actual = actual.TrimEnd('/');
+            WriteLog(FtpLogKind.Reply, Lang.T($"{items.Count} Einträge", $"{items.Count} entries"));
+            return (actual.Length == 0 ? "/" : actual, items);
+        }, ct);
+
+    private async Task<(List<FtpListItem> Items, bool MatchesRequestedPath)> ReadListingAsync(
+        string path, IProgress<int>? progress, CancellationToken ct)
+    {
+        var prefix = path.EndsWith('/') ? path : path + '/';
+        var items = new List<FtpListItem>();
+        var matchesRequestedPath = false;
+        var lastReport = Stopwatch.GetTimestamp();
+        var reported = 0;
+        await foreach (var file in Session.ListDirectoryAsync(path, ct).ConfigureAwait(false))
+        {
+            matchesRequestedPath = matchesRequestedPath ||
+                file.FullName.AsSpan(0, file.FullName.Length - file.Name.Length).SequenceEqual(prefix);
+            if (file.Name is "." or "..") continue;
+            items.Add(ToItem(file));
+            if (progress is null || reported > 0 && Stopwatch.GetElapsedTime(lastReport) < TimeSpan.FromMilliseconds(100)) continue;
+            reported = items.Count;
+            progress.Report(reported);
+            lastReport = Stopwatch.GetTimestamp();
+        }
+        if (progress is not null && reported != items.Count) progress.Report(items.Count);
+        return (items, matchesRequestedPath);
+    }
 
     private static FtpListItem ToItem(ISftpFile file) => new()
     {

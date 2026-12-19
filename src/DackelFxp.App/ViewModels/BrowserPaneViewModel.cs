@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using DackelFxp.App.Converters;
@@ -66,7 +67,7 @@ public sealed partial class BrowserPaneViewModel : ObservableObject
 
     partial void OnFilterChanged(string value) => ApplyFilter();
 
-    public ObservableCollection<FileEntryViewModel> Items { get; } = [];
+    [ObservableProperty] public partial ObservableCollection<FileEntryViewModel> Items { get; private set; } = [];
     public IReadOnlyList<FileEntryViewModel> AllEntries => _all;
     /// <summary>Set by the view: reads the current selection directly from the list control.</summary>
     public Func<IReadOnlyList<FileEntryViewModel>>? SelectionSource { get; set; }
@@ -201,13 +202,44 @@ public sealed partial class BrowserPaneViewModel : ObservableObject
 
     private async Task LoadCoreAsync(string path, CancellationToken ct)
     {
-        var (actual, entries) = await Browser.ListAsync(path, ct);
+        var (actual, entries) = Browser is RemoteBrowser { Site.IsSftp: true } sftp
+            ? await LoadSftpAsync(sftp, path, ct) : await Browser.ListAsync(path, ct);
+        ct.ThrowIfCancellationRequested();
         var isDriveList = !IsRemote && actual.Length == 0;
         _all = entries.Select(e => new FileEntryViewModel(e, isDriveList)).ToList();
         CurrentPath = actual;
         PathText = actual.Length == 0 ? Lang.T("Laufwerke", "Drives") : actual;
         if (!IsRemote && actual.Length > 0) _services.Settings.Current.LastLocalPath = actual;
         ApplyFilter();
+
+        if (isDriveList)
+            foreach (var drive in _all)
+                _ = UpdateDriveStatusAsync(drive, ct);
+    }
+
+    private static async Task UpdateDriveStatusAsync(FileEntryViewModel drive, CancellationToken ct)
+    {
+        try
+        {
+            var ready = await LocalBrowser.IsDriveReadyAsync(drive.Name).WaitAsync(ct);
+            if (!ct.IsCancellationRequested) drive.IsDriveUnavailable = !ready;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+    }
+
+    private async Task<(string Path, IReadOnlyList<BrowserEntry> Entries)> LoadSftpAsync(RemoteBrowser browser, string path, CancellationToken ct)
+    {
+        if (path.Length > 0) path = browser.Combine(CurrentPath, path);
+        var loading = true;
+        ShowCount(0);
+        try { return await browser.ListAsync(path, new Progress<int>(ShowCount), ct); }
+        finally { loading = false; }
+
+        void ShowCount(int count)
+        {
+            if (loading && !ct.IsCancellationRequested)
+                StatusText = Lang.T($"Lade Ordner… {count:N0} Einträge empfangen", $"Loading folder… {count:N0} entries received");
+        }
     }
 
     /// <summary>
@@ -235,14 +267,16 @@ public sealed partial class BrowserPaneViewModel : ObservableObject
 
     private void ApplyFilter()
     {
-        Items.Clear();
         var filter = Filter.Trim();
         var rule = filter.Length == 0 ? null : new Core.Rules.SkipRule { Pattern = filter.Contains('*') || filter.Contains('?') ? filter : $"*{filter}*" };
-        foreach (var item in _all
-                     .Where(e => rule is null || e.IsDirectory || rule.Matches(e.Name, false))
-                     .OrderBy(e => e.SortGroup)
-                     .ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase))
-            Items.Add(item);
+        var sorted = _all.Where(e => rule is null || e.IsDirectory || rule.Matches(e.Name, false))
+            .OrderBy(e => e.SortGroup).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase);
+        if (Site?.IsSftp == true) Items = new ObservableCollection<FileEntryViewModel>(sorted);
+        else
+        {
+            Items.Clear();
+            foreach (var item in sorted) Items.Add(item);
+        }
         UpdateStatus();
     }
 
@@ -351,14 +385,16 @@ public sealed partial class BrowserPaneViewModel : ObservableObject
     private async Task RunCustomCommandAsync(CustomCommand command)
     {
         if (Browser is not RemoteBrowser remote) return;
+        var directory = CurrentPath;
+        var file = Selection.FirstOrDefault()?.Name;
         string? parameter = null;
         if (command.AskForParameter)
         {
             parameter = await _services.Dialogs.PromptAsync(command.Name, "Parameter (%1):");
             if (parameter is null) return;
         }
-        var file = Selection.FirstOrDefault()?.Name;
-        var lines = command.Expand(CurrentPath, file, remote.Title, parameter).ToList();
+        if (!ReferenceEquals(Browser, remote) || CurrentPath != directory) return;
+        var lines = command.Expand(directory, file, remote.Title, parameter).ToList();
         await SendCommandsAsync(lines);
     }
 
@@ -376,12 +412,19 @@ public sealed partial class BrowserPaneViewModel : ObservableObject
             await SearchRecursivelyAsync();
             return;
         }
+        if (remote.Site.IsSftp && commands.Count == 1 && FtpCommandReference.IsSftpListing(commands[0]))
+        {
+            await RefreshAsync();
+            return;
+        }
         ShowLog?.Invoke();
         try
         {
-            await remote.ExecuteAsync(commands, CancellationToken.None);
+            var output = await remote.ExecuteAsync(commands, CurrentPath, CancellationToken.None);
+            if (commands.Any(FtpClient.IsListingCommand))
+                _services.Dialogs.ShowText(Lang.T("Listenausgabe", "Listing output"), string.Join(Environment.NewLine, output));
         }
-        catch (Exception ex) when (ex is FtpException or IOException or InvalidOperationException)
+        catch (Exception ex) when (ex is FtpException or IOException or InvalidOperationException or ArgumentException)
         {
             _services.Log.AddError(Title, ex.Message);
         }
@@ -421,15 +464,57 @@ public sealed partial class BrowserPaneViewModel : ObservableObject
         Directory.CreateDirectory(tempDir);
         var local = Path.Combine(tempDir, entry.Name);
         var site = remote.Site;
-        await RunAsync(Lang.T($"Lade {entry.Name}...", $"Downloading {entry.Name}..."), async ct =>
+        var completed = false;
+        await RunAsync(null, async ct =>
         {
+            ShowProgress(0, 0);
             await using var conn = await _services.Connections.RentAsync(site, ct);
-            await using var fs = File.Create(local);
-            await conn.Client.DownloadAsync(path, fs, ct: ct);
+            await using (var fs = File.Create(local))
+            {
+                var progress = new PreviewDownloadProgress();
+                var lastSample = Stopwatch.GetTimestamp();
+                long lastBytes = 0;
+                var timer = new DispatcherTimer(TimeSpan.FromMilliseconds(500), DispatcherPriority.Background, (_, _) =>
+                {
+                    var now = Stopwatch.GetTimestamp();
+                    var bytes = progress.BytesReceived;
+                    var bytesPerSecond = (bytes - lastBytes) / Stopwatch.GetElapsedTime(lastSample, now).TotalSeconds;
+                    ShowProgress(bytes, bytesPerSecond);
+                    lastBytes = bytes;
+                    lastSample = now;
+                });
+                try { await conn.Client.DownloadAsync(path, fs, progress: progress, ct: ct); }
+                finally { timer.Stop(); }
+            }
+            ct.ThrowIfCancellationRequested();
+            completed = true;
+            StatusText = Lang.T($"Öffne {entry.Name}…", $"Opening {entry.Name}…");
+
+            void ShowProgress(long bytes, double bytesPerSecond)
+            {
+                if (ct.IsCancellationRequested || completed || !IsBusy) return;
+                var amount = entry.Size > 0 && bytes <= entry.Size
+                    ? $"{Formats.Bytes(bytes)} / {Formats.Bytes(entry.Size)}" : Formats.Bytes(bytes);
+                var rate = bytesPerSecond > 0 ? Formats.Speed(bytesPerSecond) : $"{Formats.Bytes(0)}/s";
+                StatusText = Lang.T($"Lade zum Anzeigen… {amount} · {rate} · {entry.Name}",
+                    $"Downloading to open… {amount} · {rate} · {entry.Name}");
+            }
         });
-        if (!File.Exists(local)) return;
+        if (!completed)
+        {
+            try { File.Delete(local); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            return;
+        }
         OpenWithShell(local);
         WatchForUpload(site, local, path);
+        UpdateStatus();
+    }
+
+    private sealed class PreviewDownloadProgress : IProgress<long>
+    {
+        private long _bytesReceived;
+        public long BytesReceived => Interlocked.Read(ref _bytesReceived);
+        public void Report(long bytes) => Interlocked.Exchange(ref _bytesReceived, bytes);
     }
 
     private void WatchForUpload(Site site, string local, string remotePath)

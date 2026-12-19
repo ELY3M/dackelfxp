@@ -5,6 +5,9 @@
              x:Class="DackelFxp.App.Views.CommandBarView"
              x:DataType="vm:CommandBarViewModel">
   <DockPanel Margin="4" LastChildFill="True">
+    <TextBlock DockPanel.Dock="Bottom" Margin="0,4,0,0" Text="{Binding CommandHint}" Classes="muted"
+               TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding CommandHint}"
+               IsVisible="{Binding HasCommandHint}" />
     <ComboBox DockPanel.Dock="Left" ItemsSource="{Binding Targets}" SelectedItem="{Binding Target}" MinWidth="190" Margin="0,0,4,0"
               ToolTip.Tip="{DynamicResource Cmd_TargetTip}">
       <ComboBox.ItemTemplate>

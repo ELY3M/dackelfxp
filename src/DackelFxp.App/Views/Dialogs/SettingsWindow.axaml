@@ -2,6 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:DackelFxp.App.ViewModels"
         xmlns:conv="using:DackelFxp.App.Converters"
+        xmlns:services="using:DackelFxp.App.Services"
         xmlns:rules="using:DackelFxp.Core.Rules"
         xmlns:settings="using:DackelFxp.Core.Settings"
         x:Class="DackelFxp.App.Views.Dialogs.SettingsWindow"
@@ -202,6 +203,18 @@
           <StackPanel Grid.Column="2" Spacing="6" IsVisible="{Binding SelectedCommand, Converter={x:Static ObjectConverters.IsNotNull}}">
             <TextBlock Text="Name" />
             <TextBox Text="{Binding SelectedCommand.Name}" />
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+              <ComboBox ItemsSource="{Binding AvailableFtpCommands}" SelectedItem="{Binding SelectedFtpCommand}"
+                        PlaceholderText="{DynamicResource Cmd_SelectPreset}" HorizontalAlignment="Stretch">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate x:DataType="services:FtpCommandInfo">
+                    <TextBlock Text="{Binding Label}" />
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+              <Button Grid.Column="1" Content="{DynamicResource Cmd_Insert}" Command="{Binding AppendFtpCommandCommand}"
+                      IsEnabled="{Binding SelectedFtpCommand, Converter={x:Static ObjectConverters.IsNotNull}}" />
+            </Grid>
             <TextBlock Text="{DynamicResource Cmd_Lines}" />
             <TextBox Text="{Binding SelectedCommand.Commands}" AcceptsReturn="True" Height="160" Classes="log" />
             <CheckBox Content="{DynamicResource Cmd_AskParameter}" IsChecked="{Binding SelectedCommand.AskForParameter}" />

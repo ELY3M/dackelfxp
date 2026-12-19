@@ -71,7 +71,12 @@ public sealed partial class SettingsViewModel : ObservableObject
         Settings = services.Settings.Current;
         SkipLists = new(Settings.SkipLists);
         SelectedSkipList = SkipLists.FirstOrDefault();
-        Commands = new(Settings.CustomCommands);
+        Commands = new(Settings.CustomCommands.Select(command => new CustomCommand
+        {
+            Name = command.Name, Commands = command.Commands, SiteId = command.SiteId,
+            AskForParameter = command.AskForParameter,
+        }));
+        SelectedCommand = Commands.FirstOrDefault();
         Schedules = new(Settings.Schedules.Select(s => new ScheduleEntryViewModel(s)));
     }
 
@@ -110,6 +115,19 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     public ObservableCollection<CustomCommand> Commands { get; }
     [ObservableProperty] public partial CustomCommand? SelectedCommand { get; set; }
+
+    public IReadOnlyList<FtpCommandInfo> AvailableFtpCommands => FtpCommandReference.Entries;
+    [ObservableProperty] public partial FtpCommandInfo? SelectedFtpCommand { get; set; }
+
+    [RelayCommand]
+    private void AppendFtpCommand()
+    {
+        if (SelectedCommand is not { } saved || SelectedFtpCommand is not { } entry) return;
+        if (saved.Commands.Length > 0 && !saved.Commands.EndsWith('\n')) saved.Commands += Environment.NewLine;
+        saved.Commands += entry.Template;
+        if (entry.Template.Contains("%1", StringComparison.Ordinal)) saved.AskForParameter = true;
+        OnPropertyChanged(nameof(SelectedCommand));
+    }
 
     public ObservableCollection<ScheduleEntryViewModel> Schedules { get; }
     [ObservableProperty] public partial ScheduleEntryViewModel? SelectedSchedule { get; set; }
@@ -224,7 +242,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     [RelayCommand]
     private void AddCommand()
     {
-        var command = new CustomCommand { Name = Lang.T("Neuer Befehl", "New command"), Commands = "SITE " };
+        var command = new CustomCommand { Name = Lang.T("Neuer Befehl", "New command") };
         Commands.Add(command);
         SelectedCommand = command;
     }

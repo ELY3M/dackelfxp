@@ -13,7 +13,7 @@ public sealed partial class FileEntryViewModel(BrowserEntry entry, bool isDrive 
     public bool IsDirectory => Entry.IsDirectory;
     public bool IsDrive { get; } = isDrive;
     public long Size => Entry.IsDirectory && !IsDrive ? -1 : Entry.Size;
-    public string SizeText => Entry.IsDirectory && !IsDrive ? "" : Formats.Bytes(Entry.Size);
+    public string SizeText => Entry.IsDirectory ? "" : Formats.Bytes(Entry.Size);
     public DateTime Modified => Entry.Modified ?? DateTime.MinValue;
     public string ModifiedText => Entry.Modified?.ToString("yyyy-MM-dd HH:mm") ?? "";
     public string Permissions => Entry.Permissions ?? "";
@@ -30,6 +30,8 @@ public sealed partial class FileEntryViewModel(BrowserEntry entry, bool isDrive 
     public string SortName => SortGroup + Name;
 
     public string IconKey => IsDrive ? "DriveIcon" : IsDirectory || IsLink ? "FolderIcon" : "FileIcon";
+
+    [ObservableProperty] public partial bool IsDriveUnavailable { get; set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsCompareOnly), nameof(IsCompareDifferent), nameof(IsCompareSame))]
