@@ -128,13 +128,21 @@ public sealed class EngineTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Directory_Download_Rejects_Traversal_Names_From_Server()
+    public async Task Directory_Download_Rejects_Unsafe_Names_From_Server()
     {
         await using var server = new FakeFtpServer();
         server.Directories["/rel"] = true;
         server.Files["/rel/ok.txt"] = [1];
-        server.Files[@"/rel/..\..\evil.txt"] = [6, 6, 6];
-        if (OperatingSystem.IsWindows()) server.Files[@"/rel/C:\evil2.txt"] = [6];
+        if (OperatingSystem.IsWindows())
+        {
+            server.Files[@"/rel/..\..\evil.txt"] = [6, 6, 6];
+            server.Files[@"/rel/C:\evil2.txt"] = [6];
+        }
+        else
+        {
+            // A backslash is an ordinary file name character on Unix, so use a name that is rejected everywhere.
+            server.Files["/rel/\u202Eevil.txt"] = [6, 6, 6];
+        }
         var site = AddSite(server, "src");
         var target = Path.Combine(_root, "dl", "a", "rel");
 
