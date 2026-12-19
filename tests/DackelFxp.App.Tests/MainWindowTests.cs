@@ -288,6 +288,101 @@ public class MainWindowTests
         static IEnumerable<SiteTreeNode> Flatten(SiteTreeNode node) => node.Children.SelectMany(Flatten).Prepend(node);
     }
 
+    private static void Screenshot(Window window, string name)
+    {
+        Dispatcher.UIThread.RunJobs();
+#pragma warning disable CS0618 // Bitmap.Save(string): simple PNG output is enough here
+        if (Environment.GetEnvironmentVariable("DACKELFXP_SHOTS") is { } folder) window.CaptureRenderedFrame()?.Save(Path.Combine(folder, name));
+#pragma warning restore CS0618
+    }
+
+    [AvaloniaFact]
+    public async Task Site_Manager_Login_Types_And_Fxp_Switch()
+    {
+        await using var ui = await UiFixture.CreateAsync();
+        var site = new Site { Name = "Options", Host = "files.example.org", User = "me", Password = "pw" };
+        ui.Services.Sites.AddOrUpdate(site);
+        var vm = new SiteManagerViewModel(ui.Services);
+        var window = new DackelFxp.App.Views.Dialogs.SiteManagerWindow { DataContext = vm, Width = 960, Height = 700 };
+        window.Show();
+        vm.SelectedNode = vm.Roots.First(n => n.Site?.Id == site.Id);
+        Dispatcher.UIThread.RunJobs();
+        var user = window.FindControl<TextBox>("UserBox")!;
+        var password = window.FindControl<TextBox>("PasswordBox")!;
+        var login = window.FindControl<ComboBox>("LoginBox")!;
+        Assert.Equal((true, true), (user.IsEnabled, password.IsEnabled));
+
+        login.SelectedItem = SiteLoginType.Anonymous;
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal((false, false), (user.IsEnabled, password.IsEnabled));
+
+        // SSH has no anonymous login.
+        vm.Protocol = SiteProtocol.Sftp;
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal((2, (object?)SiteLoginType.Password), (login.ItemCount, login.SelectedItem));
+        vm.Protocol = SiteProtocol.Ftp;
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal((3, (object?)SiteLoginType.Password), (login.ItemCount, login.SelectedItem));
+
+        login.SelectedItem = SiteLoginType.AskPassword;
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal((true, false), (user.IsEnabled, password.IsEnabled));
+        Screenshot(window, "site-manager-login.png");
+        var tabs = window.GetVisualDescendants().OfType<TabControl>().Single();
+        tabs.SelectedIndex = 1;
+        Screenshot(window, "site-manager-connection.png");
+        tabs.SelectedIndex = 2;
+        Dispatcher.UIThread.RunJobs();
+        window.FindControl<CheckBox>("DisableFxpBox")!.IsChecked = true;
+        Screenshot(window, "site-manager-fxp.png");
+
+        await vm.SaveCommand.ExecuteAsync(null);
+        var saved = ui.Services.Sites.Find(site.Id)!;
+        Assert.Equal((SiteLoginType.AskPassword, "me", "", true), (saved.LoginType, saved.User, saved.Password, saved.DisableFxp));
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task Password_Dialog_Connects_Site_Without_Stored_Password()
+    {
+        await using var ui = await UiFixture.CreateAsync();
+        ui.Services.Dialogs.Owner = ui.Window;
+        ui.Server.RequiredPassword = "typed";
+        var site = new Site { Name = "Ask", Host = "127.0.0.1", Port = ui.Server.Port, User = "me", TlsMode = FtpTlsMode.None, RemotePath = "/incoming", LoginType = SiteLoginType.AskPassword };
+        ui.Services.Sites.AddOrUpdate(site);
+        var connecting = ui.Vm.Right.ConnectAsync(site);
+        await UiFixture.WaitUntilAsync(() => ui.Window.OwnedWindows.Count == 1);
+        var dialog = ui.Window.OwnedWindows[0];
+        dialog.GetVisualDescendants().OfType<TextBox>().Single().Text = "typed";
+        dialog.GetVisualDescendants().OfType<Button>().First(b => b.IsDefault).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        await connecting;
+        await UiFixture.WaitUntilAsync(() => ui.Vm.Right.CurrentPath == "/incoming");
+        Assert.Contains("PASS typed", ui.Server.ReceivedCommands);
+    }
+
+    [AvaloniaFact]
+    public async Task Settings_Check_Active_Mode_Values()
+    {
+        await using var ui = await UiFixture.CreateAsync();
+        var vm = new SettingsViewModel(ui.Services);
+        foreach (var (ip, min, max, valid) in new[]
+                 {
+                     ("", 0, 0, true), ("2001:db8::1", 50000, 50000, true), ("1", 0, 0, false), ("my.host.example", 0, 0, false),
+                     ("", 0, 50100, false), ("", 50100, 50000, false), (" 203.0.113.5 ", 50000, 50100, true),
+                 })
+        {
+            (vm.Settings.ActiveExternalIp, vm.Settings.ActivePortMin, vm.Settings.ActivePortMax) = (ip, min, max);
+            Assert.True(valid == vm.CheckActiveMode() is null, $"{ip} {min}-{max}");
+        }
+        Assert.Equal("203.0.113.5", vm.Settings.ActiveExternalIp);
+
+        var window = new DackelFxp.App.Views.Dialogs.SettingsWindow { DataContext = vm };
+        window.Show();
+        window.GetVisualDescendants().OfType<TabControl>().First().SelectedIndex = 1;
+        Screenshot(window, "settings-connection.png");
+        window.Close();
+    }
+
     [AvaloniaFact]
     public async Task Client_Certificate_Is_Checked_In_The_Site_Manager()
     {

@@ -172,6 +172,7 @@ public sealed class SiteStore
         if (_protector is null) throw new InvalidOperationException(Lang.T("Site-Liste ist gesperrt (Master-Passwort)", "Site list is locked (master password)"));
         foreach (var site in _file.Sites)
         {
+            if (site.LoginType != SiteLoginType.Password) site.Password = "";
             site.ProtectedPassword = _protector.Protect(site.Password);
             site.ProtectedKeyPassphrase = ProtectOptional(site.KeyPassphrase);
             site.ProtectedClientCertificatePassphrase = ProtectOptional(site.ClientCertificatePassphrase);

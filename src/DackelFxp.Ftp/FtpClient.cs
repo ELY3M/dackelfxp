@@ -136,6 +136,9 @@ public sealed class FtpClient : IRemoteClient
 
         var syst = await _control.ExecuteAsync("SYST", ct).ConfigureAwait(false);
         if (syst.IsSuccess) SystemType = syst.Message;
+        // Before PWD, so a CWD among the commands becomes the start folder.
+        foreach (var command in Options.LoginCommands)
+            await _control.ExecuteCollectAsync(command, TimeSpan.FromMilliseconds(400), ct).ConfigureAwait(false);
         await RefreshWorkingDirectoryCoreAsync(ct).ConfigureAwait(false);
     }
 
@@ -400,8 +403,7 @@ public sealed class FtpClient : IRemoteClient
                 var channel = FtpDataChannel.Listen(local, Options.ActivePortMin, Options.ActivePortMax);
                 try
                 {
-                    var announce = Options.ActiveExternalIp is { Length: > 0 } ext ? IPAddress.Parse(ext) : local;
-                    var ep = new IPEndPoint(announce, channel.ListenEndPoint.Port);
+                    var ep = new IPEndPoint(AnnouncedAddress(local), channel.ListenEndPoint.Port);
                     if (Options.DataMode == FtpDataMode.ExtendedActive)
                         await EnsureAsync("EPRT " + FtpAddressParser.FormatEprt(ep), ct).ConfigureAwait(false);
                     else
@@ -415,6 +417,18 @@ public sealed class FtpClient : IRemoteClient
                 }
             }
         }
+    }
+
+    /// <summary>Address for PORT/EPRT: the configured external one, except for servers in the local network,
+    /// which have to connect to the local address.</summary>
+    private IPAddress AnnouncedAddress(IPAddress local)
+    {
+        if (Options.ActiveExternalIp is not { Length: > 0 } text) return local;
+        if (!IPAddress.TryParse(text, out var external))
+            throw new FtpException(Lang.T($"Ungültige externe IP-Adresse für Active Mode: {text}", $"Invalid external IP address for active mode: {text}"));
+        if (local.IsIPv4MappedToIPv6) local = local.MapToIPv4();
+        if (external.AddressFamily != local.AddressFamily) return local;
+        return IsUnroutable(_control.RemoteEndPoint!.Address) && !IsUnroutable(external) ? local : external;
     }
 
     internal static bool IsUnroutable(IPAddress ip)

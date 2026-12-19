@@ -62,6 +62,11 @@ public sealed class AppSettings
     public int TransferSlots { get; set; } = 2;
     /// <summary>KB/s, 0 = unlimited.</summary>
     public int GlobalSpeedLimitKb { get; set; }
+    /// <summary>Active mode (PORT/EPRT): address announced to servers outside the local network. Empty = local address.</summary>
+    public string ActiveExternalIp { get; set; } = "";
+    /// <summary>Active mode: local port range, e.g. as forwarded in the router. 0 = any free port.</summary>
+    public int ActivePortMin { get; set; }
+    public int ActivePortMax { get; set; }
     public FileExistsPolicy FileExists { get; set; } = new();
     public bool TransferFilesBeforeFolders { get; set; } = true;
     public bool PreserveTimestamps { get; set; } = true;

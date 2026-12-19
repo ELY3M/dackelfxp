@@ -57,6 +57,8 @@ public sealed class FakeFtpServer : IAsyncDisposable
 
     /// <summary>Refuse PORT (e.g. FXP disabled for this direction).</summary>
     public bool RefusePort { get; set; }
+    /// <summary>If set, any other password is refused with 530.</summary>
+    public string? RequiredPassword { get; set; }
     /// <summary>Delay per RETR to make transfers overlap (concurrency tests).</summary>
     public TimeSpan RetrDelay { get; set; }
     private int _activeRetr;
@@ -215,7 +217,7 @@ public sealed class FakeFtpServer : IAsyncDisposable
                     await ReplyAsync("331 Password required", ct);
                     break;
                 case "PASS":
-                    if (_user == "bad") { await ReplyAsync("530 Login incorrect", ct); break; }
+                    if (_user == "bad" || (server.RequiredPassword is { } required && arg != required)) { await ReplyAsync("530 Login incorrect", ct); break; }
                     _loggedIn = true;
                     await ReplyAsync("230 Logged in", ct);
                     break;

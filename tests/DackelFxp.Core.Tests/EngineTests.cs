@@ -260,6 +260,186 @@ public sealed class EngineTests : IAsyncLifetime
         Assert.Contains("SSCN ON", a.ReceivedCommands);
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task Disabled_Fxp_Runs_Through_The_Client(bool disableSource, bool disableTarget)
+    {
+        await using var a = new FakeFtpServer();
+        await using var b = new FakeFtpServer();
+        a.Files["/x.bin"] = new byte[70_000];
+        var src = AddSite(a, "A");
+        var dst = AddSite(b, "B");
+        src.DisableFxp = disableSource;
+        dst.DisableFxp = disableTarget;
+
+        _queue.Add([new QueueItem { Kind = TransferKind.Fxp, Source = Remote(src, "/x.bin"), Target = Remote(dst, "/x.bin") }]);
+        await RunQueueAsync();
+
+        Assert.Equal(QueueStatus.Done, Assert.Single(_queue.Snapshot()).Status);
+        Assert.Equal(70_000, b.Files["/x.bin"].Length);
+        // FXP would use PORT on one side.
+        Assert.DoesNotContain(a.ReceivedCommands.Concat(b.ReceivedCommands), c => c.StartsWith("PORT", StringComparison.Ordinal));
+    }
+
+    private sealed class FakePasswordPrompt(params string?[] answers) : IPasswordPrompt
+    {
+        private int _calls;
+        public int Calls => _calls;
+        public List<string?> Errors { get; } = [];
+
+        public async Task<string?> AskAsync(Site site, string? error)
+        {
+            lock (Errors) Errors.Add(error);
+            var call = Interlocked.Increment(ref _calls);
+            await Task.Delay(100);
+            return call <= answers.Length ? answers[call - 1] : null;
+        }
+    }
+
+    [Fact]
+    public async Task Asked_Password_Is_Shared_Retried_And_Never_Stored()
+    {
+        await using var server = new FakeFtpServer { RequiredPassword = "right-one" };
+        var site = AddSite(server, "ask");
+        site.LoginType = SiteLoginType.AskPassword;
+        site.Password = "old-secret";
+        site.MaxConnections = 4;
+        _sites.AddOrUpdate(site);
+        var prompt = new FakePasswordPrompt("wrong", "right-one", "right-one");
+        _connections.PasswordPrompt = prompt;
+
+        // Parallel connections: one prompt for all, a second one after the refusal.
+        var rented = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => _connections.RentAsync(site, Ct)));
+        foreach (var connection in rented) await connection.DisposeAsync();
+        Assert.Equal(2, prompt.Calls);
+        Assert.Null(prompt.Errors[0]);
+        Assert.Contains("530", prompt.Errors[1]);
+
+        var reloaded = new SiteStore(_paths);
+        reloaded.Load();
+        Assert.Equal((SiteLoginType.AskPassword, ""), (reloaded.Find(site.Id)!.LoginType, reloaded.Find(site.Id)!.Password));
+
+        // Forgotten on disconnect.
+        await _connections.DisconnectAsync(site.Id);
+        await using (await _connections.RentAsync(site, Ct)) { }
+        Assert.Equal(3, prompt.Calls);
+    }
+
+    [Fact]
+    public async Task Asked_Password_Is_Not_Sent_To_Another_Server()
+    {
+        await using var first = new FakeFtpServer();
+        await using var second = new FakeFtpServer();
+        var site = AddSite(first, "ask");
+        site.LoginType = SiteLoginType.AskPassword;
+        _connections.PasswordPrompt = new FakePasswordPrompt("secret", "other");
+        await using var connection = await _connections.RentAsync(site, Ct); // stays in use, so the next one is new
+        var moved = site.Clone();
+        moved.Port = second.Port;
+        await using (await _connections.RentAsync(moved, Ct)) { }
+        Assert.Contains("PASS other", second.ReceivedCommands);
+        Assert.DoesNotContain("PASS secret", second.ReceivedCommands);
+    }
+
+    [Fact]
+    public async Task Canceled_Password_Prompt_Stops_The_Queue()
+    {
+        await using var server = new FakeFtpServer();
+        var site = AddSite(server, "ask");
+        site.LoginType = SiteLoginType.AskPassword;
+        site.MaxConnections = 3;
+        _settings.Current.TransferSlots = 3;
+        var prompt = new FakePasswordPrompt();
+        _connections.PasswordPrompt = prompt;
+        var stopped = new TaskCompletionSource();
+        var stops = 0;
+        _engine.RunningChanged += running =>
+        {
+            if (running) return;
+            Interlocked.Increment(ref stops);
+            stopped.TrySetResult();
+        };
+        _queue.Add(Enumerable.Range(0, 6).Select(i => new QueueItem { Kind = TransferKind.Download, Source = Remote(site, $"/f{i}"), Target = Local(Path.Combine(_root, $"f{i}")) }));
+        _engine.Start();
+        await stopped.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        Assert.Equal((1, 1), (prompt.Calls, stops));
+        Assert.All(_queue.Snapshot(), i => Assert.Equal((QueueStatus.Pending, 0), (i.Status, i.Attempts)));
+    }
+
+    [Fact]
+    public async Task Anonymous_Login_Ignores_Stored_User()
+    {
+        await using var server = new FakeFtpServer();
+        var site = AddSite(server, "anon");
+        site.LoginType = SiteLoginType.Anonymous;
+        await using (await _connections.RentAsync(site, Ct)) { }
+        Assert.Contains("USER anonymous", server.ReceivedCommands);
+        Assert.DoesNotContain("USER u", server.ReceivedCommands);
+        Assert.DoesNotContain("PASS p", server.ReceivedCommands);
+    }
+
+    [Fact]
+    public async Task Download_And_Upload_Have_Separate_Limits()
+    {
+        await using var server = new FakeFtpServer();
+        var site = AddSite(server, "limits");
+        (site.DownloadLimitKb, site.UploadLimitKb) = (100, 50);
+        Assert.Equal((100 * 1024L, 50 * 1024L), (_connections.GetDownloadLimiter(site).BytesPerSecond, _connections.GetUploadLimiter(site).BytesPerSecond));
+
+        // Changed in the site manager: applies with the next transfer, without a reconnect.
+        var edited = site.Clone();
+        (edited.DownloadLimitKb, edited.UploadLimitKb) = (0, 70);
+        await using (await _connections.RentAsync(edited, Ct)) { }
+        Assert.Equal((0L, 70 * 1024L), (_connections.GetDownloadLimiter(edited).BytesPerSecond, _connections.GetUploadLimiter(edited).BytesPerSecond));
+    }
+
+    [Fact]
+    public async Task Upload_Limit_Slows_Only_Uploads()
+    {
+        await using var server = new FakeFtpServer();
+        var site = AddSite(server, "limits");
+        site.UploadLimitKb = 100;
+        var local = Path.Combine(_root, "up.bin");
+        await File.WriteAllBytesAsync(local, new byte[300 * 1024], Ct);
+        server.Files["/down.bin"] = new byte[300 * 1024];
+
+        var records = new System.Collections.Concurrent.ConcurrentBag<Stats.TransferRecord>();
+        _engine.Transferred += records.Add;
+        _queue.Add([
+            new QueueItem { Kind = TransferKind.Upload, Source = Local(local), Target = Remote(site, "/up.bin") },
+            new QueueItem { Kind = TransferKind.Download, Source = Remote(site, "/down.bin"), Target = Local(Path.Combine(_root, "down.bin")) },
+        ]);
+        await RunQueueAsync();
+        Assert.True(records.Single(r => r.Kind == TransferKind.Upload).Duration > TimeSpan.FromSeconds(1.5));
+        Assert.True(records.Single(r => r.Kind == TransferKind.Download).Duration < TimeSpan.FromSeconds(1.5));
+    }
+
+    [Fact]
+    public async Task Speed_Limit_Of_Older_Versions_Applies_To_Both_Directions()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(_paths.SitesFile)!);
+        await File.WriteAllTextAsync(_paths.SitesFile, """{ "sites": [ { "name": "old", "host": "h", "speedLimitKb": 250 } ] }""", Ct);
+        var store = new SiteStore(_paths);
+        store.Load();
+        var site = Assert.Single(store.Sites);
+        Assert.Equal((250, 250, SiteLoginType.Password, true), (site.DownloadLimitKb, site.UploadLimitKb, site.LoginType, site.SupportsFxp));
+        site.UploadLimitKb = 10;
+        store.Save();
+        store.Load();
+        Assert.Equal((250, 10), (store.Sites[0].DownloadLimitKb, store.Sites[0].UploadLimitKb));
+    }
+
+    [Fact]
+    public void Connection_Options_Contain_Active_Mode_And_Login_Commands()
+    {
+        (_settings.Current.ActiveExternalIp, _settings.Current.ActivePortMin, _settings.Current.ActivePortMax) = ("203.0.113.5", 5000, 5010);
+        var options = _connections.CreateOptions(new Site { LoginCommands = " SITE A \r\n\r\nSITE B\n" }, "pw");
+        Assert.Equal(("203.0.113.5", 5000, 5010, "pw"), (options.ActiveExternalIp, options.ActivePortMin, options.ActivePortMax, options.Password));
+        Assert.Equal(["SITE A", "SITE B"], options.LoginCommands);
+    }
+
     [Fact]
     public async Task Missing_File_Fails_Without_Endless_Retry()
     {

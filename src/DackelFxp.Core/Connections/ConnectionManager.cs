@@ -25,6 +25,17 @@ public interface ICertificatePrompt
         Task.FromResult(CertificateDecision.Reject);
 }
 
+/// <summary>Asks for the password of a site that does not store it (implemented by the UI).</summary>
+public interface IPasswordPrompt
+{
+    /// <summary>Null = canceled. <paramref name="error"/> is set if the previous password was refused.</summary>
+    Task<string?> AskAsync(Site site, string? error);
+}
+
+/// <summary>The user canceled the password prompt. Retrying would only ask again.</summary>
+public sealed class LoginCanceledException(Site site)
+    : FtpException(Lang.T($"Anmeldung bei {site.DisplayName} abgebrochen: kein Passwort angegeben", $"Login to {site.DisplayName} canceled: no password entered"));
+
 public sealed record SiteLogEntry(Site Site, int Connection, FtpLogEntry Entry);
 
 /// <summary>A connection borrowed from the pool. Dispose returns it.</summary>
@@ -69,6 +80,7 @@ public sealed class ConnectionManager : IAsyncDisposable
     }
 
     public ICertificatePrompt? CertificatePrompt { get; set; }
+    public IPasswordPrompt? PasswordPrompt { get; set; }
     public BandwidthLimiter GlobalLimiter { get; }
     public event Action<SiteLogEntry>? Log;
     /// <summary>Raised when connections of a site are opened or closed.</summary>
@@ -86,17 +98,21 @@ public sealed class ConnectionManager : IAsyncDisposable
     public int FreeConnections(Site site) =>
         _pools.TryGetValue(site.Id, out var pool) ? pool.FreeSlots(site) : Math.Max(1, site.MaxConnections);
 
-    public BandwidthLimiter GetLimiter(Site site) =>
-        _pools.GetOrAdd(site.Id, _ => new SitePool(this, site)).Limiter;
+    public BandwidthLimiter GetDownloadLimiter(Site site) =>
+        _pools.GetOrAdd(site.Id, _ => new SitePool(this, site)).DownloadLimiter;
+
+    public BandwidthLimiter GetUploadLimiter(Site site) =>
+        _pools.GetOrAdd(site.Id, _ => new SitePool(this, site)).UploadLimiter;
 
     public void ApplySpeedLimits()
     {
         GlobalLimiter.BytesPerSecond = _settings.Current.GlobalSpeedLimitKb * 1024L;
-        foreach (var pool in _pools.Values) pool.Limiter.BytesPerSecond = pool.Site.SpeedLimitKb * 1024L;
+        foreach (var pool in _pools.Values) pool.ApplySpeedLimits();
     }
 
     public async Task DisconnectAsync(Guid siteId)
     {
+        foreach (var key in _sessionPasswords.Keys.Where(k => k.SiteId == siteId).ToList()) _sessionPasswords.TryRemove(key, out _);
         if (_pools.TryRemove(siteId, out var pool)) await pool.CloseAllAsync().ConfigureAwait(false);
     }
 
@@ -105,27 +121,27 @@ public sealed class ConnectionManager : IAsyncDisposable
         foreach (var id in _pools.Keys.ToList()) await DisconnectAsync(id).ConfigureAwait(false);
     }
 
-    internal IRemoteClient CreateClient(Site site) =>
-        site.IsSftp ? new SftpRemoteClient(CreateSftpOptions(site)) : new FtpClient(CreateOptions(site));
+    internal IRemoteClient CreateClient(Site site, string password) =>
+        site.IsSftp ? new SftpRemoteClient(CreateSftpOptions(site, password)) : new FtpClient(CreateOptions(site, password));
 
-    internal SftpOptions CreateSftpOptions(Site site) => new()
+    internal SftpOptions CreateSftpOptions(Site site, string password) => new()
     {
         Host = site.Host,
         Port = site.Port,
-        User = site.User,
-        Password = site.Password,
+        User = site.LoginUser,
+        Password = password,
         PrivateKeyPath = site.PrivateKeyPath,
         PrivateKeyPassphrase = site.KeyPassphrase,
         HostKeyValidator = key => ValidateHostKey(site, key),
         Encoding = site.Encoding is "" or "auto" ? null : Encoding.GetEncoding(site.Encoding),
     };
 
-    internal FtpOptions CreateOptions(Site site) => new()
+    internal FtpOptions CreateOptions(Site site, string password) => new()
     {
         Host = site.Host,
         Port = site.Port,
-        User = site.User,
-        Password = site.Password,
+        User = site.LoginUser,
+        Password = password,
         TlsMode = site.TlsMode,
         ProtectData = site.ProtectData,
         TlsProtocols = site.TlsVersion switch
@@ -140,11 +156,76 @@ public sealed class ConnectionManager : IAsyncDisposable
         ClientCertificatePassphrase = site.ClientCertificatePassphrase,
         DataMode = site.DataMode,
         PassiveUseControlHost = site.PassiveUseControlHost,
+        ActiveExternalIp = _settings.Current.ActiveExternalIp,
+        ActivePortMin = _settings.Current.ActivePortMin,
+        ActivePortMax = _settings.Current.ActivePortMax,
+        LoginCommands = site.LoginCommands.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
         ListMethod = site.ListMethod,
         PretMode = site.PretMode,
         Encoding = site.Encoding is "" or "auto" ? null : Encoding.GetEncoding(site.Encoding),
         TimeZoneOffset = TimeSpan.FromHours(site.TimeZoneOffsetHours),
     };
+
+    // ---------------------------------------------------------------- passwords that are not stored
+
+    /// <summary>Includes the login target: a password is never sent to another server after the site was edited.</summary>
+    private readonly record struct PasswordKey(Guid SiteId, string User, string Host, int Port);
+
+    /// <summary>A password the user entered; kept in memory until the site is disconnected.</summary>
+    internal sealed class SessionPassword(string value)
+    {
+        public string Value { get; } = value;
+        /// <summary>The server accepted it once, so a later refusal has another reason (e.g. too many connections).</summary>
+        public volatile bool Accepted;
+    }
+
+    private readonly ConcurrentDictionary<PasswordKey, SessionPassword> _sessionPasswords = new();
+    private readonly Dictionary<PasswordKey, Task<SessionPassword?>> _pendingPasswords = [];
+    private readonly SemaphoreSlim _passwordDialogLock = new(1, 1);
+
+    private static PasswordKey KeyOf(Site site) => new(site.Id, site.User, site.Host, site.Port);
+
+    /// <summary>Returns the password entered earlier or asks for it. Parallel connections share one prompt and its result.</summary>
+    internal async Task<SessionPassword> GetSessionPasswordAsync(Site site, string? error, CancellationToken ct)
+    {
+        var key = KeyOf(site);
+        Task<SessionPassword?>? pending;
+        lock (_pendingPasswords)
+        {
+            if (_sessionPasswords.TryGetValue(key, out var known)) return known;
+            if (!_pendingPasswords.TryGetValue(key, out pending))
+                _pendingPasswords[key] = pending = Task.Run(() => AskPasswordAsync(site, key, error), CancellationToken.None);
+        }
+        return await pending.WaitAsync(ct).ConfigureAwait(false) ?? throw new LoginCanceledException(site);
+    }
+
+    internal void ForgetSessionPassword(Site site, SessionPassword password) =>
+        _sessionPasswords.TryRemove(new KeyValuePair<PasswordKey, SessionPassword>(KeyOf(site), password));
+
+    private async Task<SessionPassword?> AskPasswordAsync(Site site, PasswordKey key, string? error)
+    {
+        SessionPassword? result = null;
+        // One dialog at a time, also for different sites.
+        await _passwordDialogLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (PasswordPrompt is { } prompt && await prompt.AskAsync(site, error).ConfigureAwait(false) is { } value)
+                result = new SessionPassword(value);
+            return result;
+        }
+        finally
+        {
+            _passwordDialogLock.Release();
+            lock (_pendingPasswords)
+            {
+                if (result is not null) _sessionPasswords[key] = result;
+                _pendingPasswords.Remove(key);
+            }
+        }
+    }
+
+    private static bool IsLoginFailure(Exception ex) =>
+        ex is FtpCommandException { Command: "PASS", Reply.IsPermanentError: true } or SftpErrorException { IsLoginFailure: true };
 
     private bool ValidateCertificate(Site site, X509Certificate2 cert, SslPolicyErrors errors)
     {
@@ -241,19 +322,29 @@ public sealed class ConnectionManager : IAsyncDisposable
             _owner = owner;
             Site = site;
             _slots = new ConnectionSlots(Math.Max(1, site.MaxConnections));
-            Limiter = new BandwidthLimiter(site.SpeedLimitKb * 1024L, owner.GlobalLimiter);
+            DownloadLimiter = new BandwidthLimiter(0, owner.GlobalLimiter);
+            UploadLimiter = new BandwidthLimiter(0, owner.GlobalLimiter);
+            ApplySpeedLimits();
         }
 
         public Site Site { get; private set; }
-        public BandwidthLimiter Limiter { get; }
+        public BandwidthLimiter DownloadLimiter { get; }
+        public BandwidthLimiter UploadLimiter { get; }
         public int OpenCount => _all.Count;
 
         /// <summary>Connections that could be rented right now without waiting (using the site's current limit).</summary>
         public int FreeSlots(Site site) => Math.Max(1, site.MaxConnections) - _slots.InUse;
 
+        public void ApplySpeedLimits()
+        {
+            DownloadLimiter.BytesPerSecond = Site.DownloadLimitKb * 1024L;
+            UploadLimiter.BytesPerSecond = Site.UploadLimitKb * 1024L;
+        }
+
         public async Task<PooledConnection> RentAsync(Site site, CancellationToken ct)
         {
             Site = site;
+            ApplySpeedLimits();
             // The limit may have been changed in the site manager since the pool was created.
             _slots.Capacity = Math.Max(1, site.MaxConnections);
             await _slots.AcquireAsync(ct).ConfigureAwait(false);
@@ -266,17 +357,7 @@ public sealed class ConnectionManager : IAsyncDisposable
                 }
 
                 var number = Interlocked.Increment(ref _counter);
-                var client = _owner.CreateClient(site);
-                client.Log += e => _owner.Log?.Invoke(new SiteLogEntry(Site, number, e));
-                try
-                {
-                    await client.ConnectAsync(ct).ConfigureAwait(false);
-                }
-                catch
-                {
-                    await client.DisposeAsync().ConfigureAwait(false);
-                    throw;
-                }
+                var client = await ConnectAsync(site, number, ct).ConfigureAwait(false);
                 _all[client] = number;
                 site.LastConnected = DateTimeOffset.Now;
                 _owner.ConnectionsChanged?.Invoke(Site);
@@ -286,6 +367,33 @@ public sealed class ConnectionManager : IAsyncDisposable
             {
                 _slots.Release();
                 throw;
+            }
+        }
+
+        /// <summary>Opens a new connection. If the password is not stored, a refused one is asked for again.</summary>
+        private async Task<IRemoteClient> ConnectAsync(Site site, int number, CancellationToken ct)
+        {
+            string? error = null;
+            while (true)
+            {
+                var entered = site.LoginType == SiteLoginType.AskPassword
+                    ? await _owner.GetSessionPasswordAsync(site, error, ct).ConfigureAwait(false)
+                    : null;
+                var client = _owner.CreateClient(site, entered?.Value ?? site.LoginPassword);
+                client.Log += e => _owner.Log?.Invoke(new SiteLogEntry(Site, number, e));
+                try
+                {
+                    await client.ConnectAsync(ct).ConfigureAwait(false);
+                    if (entered is not null) entered.Accepted = true;
+                    return client;
+                }
+                catch (Exception ex)
+                {
+                    await client.DisposeAsync().ConfigureAwait(false);
+                    if (entered is null or { Accepted: true } || !IsLoginFailure(ex)) throw;
+                    _owner.ForgetSessionPassword(site, entered);
+                    error = ex.Message;
+                }
             }
         }
 

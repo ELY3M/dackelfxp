@@ -12,13 +12,14 @@ Modeled after FlashFXP: two browser panes, site manager, transfer queue and site
 - **Protocols:** FTP, FTPS explicit (`AUTH TLS`) and implicit (port 990), `PROT P/C`, `CCC`, TLS 1.2/1.3
   - Automatic fallback to TLS 1.2 when the server requires session reuse on data connections (e.g. vsftpd `require_ssl_reuse`)
   - Certificate check with a dialog; fingerprints can be trusted per site
+  - Login with a stored password, with a password asked for on connect, or anonymously; commands after login per site
   - Client certificates per site (`.pfx`/`.p12` or `.pem` with private key, optionally with passphrase)
 - **SFTP** (SSH, via [SSH.NET](https://github.com/sshnet/SSH.NET)): login with password and/or private key file (OpenSSH, PKCS#8 or PuTTY `.ppk`, optionally with passphrase); the host key is checked with a dialog on first connect and can be trusted per site – a changed key is reported as a warning
 - **FXP:** site to site, **secure FXP via SSCN (PASV or PORT side) and CPSV**, `PRET` (drftpd), resume via `REST`, fallback to the opposite PASV direction. The working variant is remembered per site pair.
-- **Data connections:** PASV, EPSV, PORT, EPRT, port range and external IP for active mode, NAT correction for private PASV addresses
+- **Data connections:** PASV, EPSV, PORT, EPRT, port range and external IP for active mode (*Settings → Connection*), NAT correction for private PASV addresses
 - **Listings:** MLSD, `LIST -al`, `STAT -l`; parsers for Unix (incl. glftpd/drftpd), Windows/IIS and MLSD; time zone and character set per site
-- **Site to site with SFTP:** FXP needs two FTP servers. If one side is SFTP, the data runs through DackelFXP instead (download and upload at the same time, with byte progress and resume); a notice explains this before the first such transfer
-- **Queue:** download, upload and FXP, folders are expanded recursively, several parallel slots, retries with delay, speed limits (global and per site), save and load, pause, reorder
+- **Site to site through this computer:** FXP needs two FTP servers. If one side is SFTP or has direct FXP switched off in the site manager, the data runs through DackelFXP instead (download and upload at the same time, with byte progress and resume); a notice explains this before the first such transfer
+- **Queue:** download, upload and FXP, folders are expanded recursively, several parallel slots, retries with delay, speed limits (global, and per site for download and upload), save and load, pause, reorder
 - **File exists:** separate rules for a smaller, equal or larger target (resume, skip, overwrite, rename, ask)
 - **Skiplists / priorities:** wildcards and regex, e.g. `.sfv`/`.nfo` first, `Sample` last
 - **Statistics** (menu *Statistics*, own window): downloaded, uploaded and FXP amounts for today, this week, month, year and all time, average speed, files and failures per period, a chart of the last 30 days, top sites, largest file, fastest transfer, busiest day and hour, upload/download ratio. Stored in a local SQLite database (`stats.db` in the configuration folder).

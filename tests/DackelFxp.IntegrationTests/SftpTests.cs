@@ -288,6 +288,40 @@ public sealed class SftpTests : IAsyncLifetime
         }
     }
 
+    [Fact]
+    public async Task Asked_Password_Is_Asked_Again_After_A_Refusal()
+    {
+        RequireServer();
+        Assert.SkipWhen(Password.Length == 0, "DACKELFXP_IT_SFTP_PASSWORD not set (password login needed)");
+        var root = Directory.CreateTempSubdirectory("dackel-ask").FullName;
+        try
+        {
+            var paths = new AppPaths(Path.Combine(root, "config"));
+            var prompt = new PasswordPrompt("wrong-" + Password, Password);
+            await using var connections = new ConnectionManager(new SiteStore(paths), new SettingsStore(paths), new TrustingPrompt()) { PasswordPrompt = prompt };
+            var site = new Site { Name = "ask", Protocol = SiteProtocol.Sftp, Host = Host, Port = Port, User = User, LoginType = SiteLoginType.AskPassword };
+            await using (var connection = await connections.RentAsync(site, Ct)) Assert.True(connection.Client.IsConnected);
+            Assert.Equal(2, prompt.Errors.Count);
+            Assert.Null(prompt.Errors[0]);
+            Assert.NotNull(prompt.Errors[1]);
+        }
+        finally
+        {
+            StatsCleanup(root);
+        }
+    }
+
+    private sealed class PasswordPrompt(params string[] answers) : IPasswordPrompt
+    {
+        public List<string?> Errors { get; } = [];
+
+        public Task<string?> AskAsync(Site site, string? error)
+        {
+            Errors.Add(error);
+            return Task.FromResult(answers.ElementAtOrDefault(Errors.Count - 1));
+        }
+    }
+
     private static async Task RunAsync(TransferEngine engine)
     {
         var done = new TaskCompletionSource();

@@ -67,6 +67,9 @@ public sealed partial class SiteManagerViewModel : ObservableObject
         {
             if (EditSite is not { } site || site.Protocol == value) return;
             site.Protocol = value;
+            if (value == SiteProtocol.Sftp && site.LoginType == SiteLoginType.Anonymous) site.LoginType = SiteLoginType.Password;
+            OnPropertyChanged(nameof(LoginTypes));
+            NotifyLogin();
             if (value == SiteProtocol.Sftp && site.Port is 21 or 990) site.Port = 22;
             else if (value == SiteProtocol.Ftp && site.Port == 22) site.Port = site.TlsMode == FtpTlsMode.Implicit ? 990 : 21;
             OnPropertyChanged(nameof(Port));
@@ -88,6 +91,44 @@ public sealed partial class SiteManagerViewModel : ObservableObject
         }
     }
 
+    private static readonly SiteLoginType[] FtpLogins = Enum.GetValues<SiteLoginType>();
+    private static readonly SiteLoginType[] SftpLogins = [SiteLoginType.Password, SiteLoginType.AskPassword];
+
+    /// <summary>SSH has no anonymous login.</summary>
+    public SiteLoginType[] LoginTypes => IsSftp ? SftpLogins : FtpLogins;
+
+    public SiteLoginType LoginType
+    {
+        get => EditSite?.LoginType ?? SiteLoginType.Password;
+        set
+        {
+            if (EditSite is not { } site || site.LoginType == value) return;
+            site.LoginType = value;
+            NotifyLogin();
+        }
+    }
+
+    public bool UsesUser => LoginType != SiteLoginType.Anonymous;
+    public bool UsesPassword => LoginType == SiteLoginType.Password;
+
+    private void NotifyLogin()
+    {
+        OnPropertyChanged(nameof(LoginType));
+        OnPropertyChanged(nameof(UsesUser));
+        OnPropertyChanged(nameof(UsesPassword));
+    }
+
+    public bool DisableFxp
+    {
+        get => EditSite?.DisableFxp == true;
+        set
+        {
+            if (EditSite is not { } site || site.DisableFxp == value) return;
+            site.DisableFxp = value;
+            OnPropertyChanged();
+        }
+    }
+
     public bool IsSftp => EditSite?.IsSftp == true;
     public bool IsFtp => EditSite is { IsSftp: false };
 
@@ -96,6 +137,9 @@ public sealed partial class SiteManagerViewModel : ObservableObject
         OnPropertyChanged(nameof(ClientCertificatePath));
         OnPropertyChanged(nameof(ClientCertificatePassphrase));
         StartClientCertificateCheck(TimeSpan.Zero);
+        OnPropertyChanged(nameof(LoginTypes));
+        NotifyLogin();
+        OnPropertyChanged(nameof(DisableFxp));
         OnPropertyChanged(nameof(Port));
         OnPropertyChanged(nameof(Protocol));
         OnPropertyChanged(nameof(IsSftp));

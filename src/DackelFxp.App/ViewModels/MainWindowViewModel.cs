@@ -135,7 +135,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             (true, false) => TransferKind.Download,
             _ => TransferKind.Upload,
         };
-        if (kind == TransferKind.Fxp && (from.Site!.IsSftp || to.Site!.IsSftp) && _services.Settings.Current.ShowRelayNotice)
+        if (kind == TransferKind.Fxp && (!from.Site!.SupportsFxp || !to.Site!.SupportsFxp) && _services.Settings.Current.ShowRelayNotice)
         {
             var (proceed, dontShowAgain) = await _services.Dialogs.ConfirmRelayAsync(from.Site.DisplayName, to.Site!.DisplayName);
             if (!proceed) return;

@@ -70,9 +70,13 @@
                 <NumericUpDown x:Name="PortBox" Grid.Column="2" Value="{Binding Port}" Minimum="1" Maximum="65535" FormatString="0" />
               </Grid>
               <TextBlock Grid.Row="4" Text="{DynamicResource Lbl_User}" />
-              <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding EditSite.User}" />
+              <Grid Grid.Row="4" Grid.Column="1" ColumnDefinitions="*,190" ColumnSpacing="6">
+                <TextBox x:Name="UserBox" Text="{Binding EditSite.User}" IsEnabled="{Binding UsesUser}" />
+                <ComboBox x:Name="LoginBox" Grid.Column="1" Classes="enum" HorizontalAlignment="Stretch" ItemsSource="{Binding LoginTypes}" SelectedItem="{Binding LoginType}"
+                          ToolTip.Tip="{DynamicResource Site_LoginTip}" />
+              </Grid>
               <TextBlock Grid.Row="5" Text="{DynamicResource Lbl_Password}" />
-              <TextBox Grid.Row="5" Grid.Column="1" Text="{Binding EditSite.Password}" PasswordChar="•" RevealPassword="False" />
+              <TextBox x:Name="PasswordBox" Grid.Row="5" Grid.Column="1" IsEnabled="{Binding UsesPassword}" Text="{Binding EditSite.Password}" PasswordChar="•" RevealPassword="False" />
 
               <!-- FTP/FTPS only -->
               <TextBlock Grid.Row="6" Text="{DynamicResource Site_Encryption}" IsVisible="{Binding IsFtp}" />
@@ -146,20 +150,29 @@
                 <NumericUpDown Value="{Binding EditSite.RetryDelaySeconds}" Minimum="0" Maximum="3600" FormatString="0" Width="120" />
               </StackPanel>
               <TextBlock Grid.Row="9" Text="{DynamicResource Site_SpeedLimit}" />
-              <NumericUpDown Grid.Row="9" Grid.Column="1" Value="{Binding EditSite.SpeedLimitKb}" Minimum="0" Maximum="10000000" FormatString="0" Width="120" HorizontalAlignment="Left" />
+              <StackPanel Grid.Row="9" Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                <TextBlock Text="{DynamicResource Site_LimitDown}" VerticalAlignment="Center" />
+                <NumericUpDown Value="{Binding EditSite.DownloadLimitKb}" Minimum="0" Maximum="10000000" FormatString="0" Width="130" />
+                <TextBlock Text="{DynamicResource Site_LimitUp}" VerticalAlignment="Center" Margin="8,0,0,0" />
+                <NumericUpDown Value="{Binding EditSite.UploadLimitKb}" Minimum="0" Maximum="10000000" FormatString="0" Width="130" />
+              </StackPanel>
+              <TextBlock Grid.Row="10" Text="{DynamicResource Site_LoginCommands}" VerticalAlignment="Top" IsVisible="{Binding IsFtp}" />
+              <TextBox Grid.Row="10" Grid.Column="1" Text="{Binding EditSite.LoginCommands}" PlaceholderText="{DynamicResource Site_LoginCommandsPlaceholder}"
+                       AcceptsReturn="True" Height="76" TextWrapping="Wrap" IsVisible="{Binding IsFtp}" />
             </Grid>
           </ScrollViewer>
         </TabItem>
 
         <TabItem Header="FXP" IsVisible="{Binding IsFtp}">
-          <Grid Classes="form" ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto" Margin="4,8">
-            <TextBlock Grid.Row="0" Text="Secure FXP" />
-            <ComboBox Classes="enum" Grid.Row="0" Grid.Column="1" ItemsSource="{x:Static vm:SiteManagerViewModel.FxpSecureModes}" SelectedItem="{Binding EditSite.FxpSecureMode}" />
-            <TextBlock Grid.Row="1" Text="" />
-            <CheckBox Grid.Row="1" Grid.Column="1" Content="{DynamicResource Site_FxpAllowClear}" IsChecked="{Binding EditSite.FxpAllowClear}" />
-            <TextBlock Grid.Row="2" Text="{DynamicResource Site_PasvSide}" />
-            <ComboBox Classes="enum" Grid.Row="2" Grid.Column="1" ItemsSource="{x:Static vm:SiteManagerViewModel.FxpPassiveSides}" SelectedItem="{Binding EditSite.FxpPassiveSide}" />
-            <TextBlock Grid.Row="3" Grid.ColumnSpan="2" TextWrapping="Wrap" Classes="muted" Margin="0,12,0,0"
+          <Grid Classes="form" ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto" Margin="4,8">
+            <CheckBox x:Name="DisableFxpBox" Grid.Column="1" Content="{DynamicResource Site_DisableFxp}" IsChecked="{Binding DisableFxp}" />
+            <TextBlock Grid.Row="1" Text="Secure FXP" />
+            <ComboBox IsEnabled="{Binding !DisableFxp}" Classes="enum" Grid.Row="1" Grid.Column="1" ItemsSource="{x:Static vm:SiteManagerViewModel.FxpSecureModes}" SelectedItem="{Binding EditSite.FxpSecureMode}" />
+            <TextBlock Grid.Row="2" Text="" />
+            <CheckBox IsEnabled="{Binding !DisableFxp}" Grid.Row="2" Grid.Column="1" Content="{DynamicResource Site_FxpAllowClear}" IsChecked="{Binding EditSite.FxpAllowClear}" />
+            <TextBlock Grid.Row="3" Text="{DynamicResource Site_PasvSide}" />
+            <ComboBox IsEnabled="{Binding !DisableFxp}" Classes="enum" Grid.Row="3" Grid.Column="1" ItemsSource="{x:Static vm:SiteManagerViewModel.FxpPassiveSides}" SelectedItem="{Binding EditSite.FxpPassiveSide}" />
+            <TextBlock Grid.Row="4" Grid.ColumnSpan="2" TextWrapping="Wrap" Classes="muted" Margin="0,12,0,0"
                        Text="{DynamicResource Site_FxpHelp}" />
           </Grid>
         </TabItem>

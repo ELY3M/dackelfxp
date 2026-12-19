@@ -103,6 +103,39 @@ public class ClientTests
         Assert.Equal(payload.Length, await client.GetSizeAsync("/dir/file.bin", Ct));
     }
 
+    [Theory]
+    [InlineData("127.0.0.2", "127,0,0,2")]   // the configured address is announced
+    [InlineData("203.0.113.5", "127,0,0,1")] // public address, but the server is local
+    [InlineData("2001:db8::1", "127,0,0,1")] // IPv6 does not fit an IPv4 connection
+    public async Task Active_Mode_Uses_External_Ip_And_Port_Range(string externalIp, string announced)
+    {
+        await using var server = new FakeFtpServer { RefusePort = true };
+        await using var client = new FtpClient(new FtpOptions
+        {
+            Host = "127.0.0.1", Port = server.Port, User = "u", DataMode = FtpDataMode.Active,
+            ActiveExternalIp = externalIp, ActivePortMin = 42100, ActivePortMax = 42149,
+        });
+        await client.ConnectAsync(Ct);
+        await Assert.ThrowsAsync<FtpCommandException>(() => client.ListAsync(ct: Ct));
+        var numbers = server.ReceivedCommands.First(c => c.StartsWith("PORT ", StringComparison.Ordinal))[5..].Split(',');
+        Assert.Equal(announced, string.Join(',', numbers[..4]));
+        Assert.InRange(int.Parse(numbers[4]) * 256 + int.Parse(numbers[5]), 42100, 42149);
+    }
+
+    [Fact]
+    public async Task Login_Commands_Run_After_Login_And_May_Fail()
+    {
+        await using var server = new FakeFtpServer();
+        server.Directories["/start"] = true;
+        await using var client = new FtpClient(new FtpOptions { Host = "127.0.0.1", Port = server.Port, User = "u", LoginCommands = ["SITE UNKNOWN", "SITE MULTI", "CWD /start"] });
+        await client.ConnectAsync(Ct);
+        Assert.Equal("/start", client.WorkingDirectory);
+        Assert.Contains("NOOP", (await client.NoopAsync(Ct)).Message); // replies are still in sync
+        var commands = server.ReceivedCommands.ToList();
+        Assert.True(commands.FindIndex(c => c.StartsWith("PASS", StringComparison.Ordinal)) < commands.IndexOf("SITE UNKNOWN"));
+        Assert.True(commands.IndexOf("SITE MULTI") < commands.IndexOf("CWD /start"));
+    }
+
     [Fact]
     public async Task Resumes_Download_And_Upload()
     {

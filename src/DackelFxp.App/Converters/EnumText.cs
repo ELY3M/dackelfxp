@@ -18,6 +18,9 @@ public sealed class EnumText : IValueConverter
     {
         SiteProtocol.Ftp => "FTP / FTPS",
         SiteProtocol.Sftp => Lang.T("SFTP (über SSH)", "SFTP (over SSH)"),
+        SiteLoginType.Password => Lang.T("Mit Passwort", "With password"),
+        SiteLoginType.AskPassword => Lang.T("Passwort abfragen", "Ask for password"),
+        SiteLoginType.Anonymous => Lang.T("Anonym", "Anonymous"),
         FtpTlsMode.None => Lang.T("Keine (FTP)", "None (FTP)"),
         FtpTlsMode.Explicit => Lang.T("Explizit (AUTH TLS)", "Explicit (AUTH TLS)"),
         FtpTlsMode.Implicit => Lang.T("Implizit (Port 990)", "Implicit (port 990)"),

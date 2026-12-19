@@ -51,6 +51,9 @@ public sealed class FtpOptions
     /// <summary>Offset added to timestamps from the server listing.</summary>
     public TimeSpan TimeZoneOffset { get; init; }
 
+    /// <summary>Raw commands sent after every login, e.g. "SITE ..."; a negative reply is only logged.</summary>
+    public IReadOnlyList<string> LoginCommands { get; init; } = [];
+
     public TimeSpan ConnectTimeout { get; init; } = TimeSpan.FromSeconds(20);
     public TimeSpan ReadTimeout { get; init; } = TimeSpan.FromSeconds(60);
     public TimeSpan DataTimeout { get; init; } = TimeSpan.FromSeconds(60);

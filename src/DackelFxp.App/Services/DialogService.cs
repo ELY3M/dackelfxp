@@ -33,7 +33,7 @@ public sealed class DialogService
         var box = new TextBox { Text = defaultValue ?? "", MinWidth = 360 };
         if (password) box.PasswordChar = '•';
         var ok = await ShowAsync(title, message, [("OK", true), (Lang.T("Abbrechen", "Cancel"), false)], box, focus: box);
-        return ok ? box.Text : null;
+        return ok ? box.Text ?? "" : null;
     }
 
     public async Task<CertificateDecision> AskCertificateAsync(Site site, X509Certificate2 cert, SslPolicyErrors errors)
@@ -78,10 +78,10 @@ public sealed class DialogService
     {
         var dontShow = new CheckBox { Content = Lang.T("Diesen Hinweis nicht mehr anzeigen", "Don't show this notice again") };
         var text = Lang.T(
-            $"{source} → {target}\n\nMindestens eine der beiden Sites nutzt SFTP. Direktes FXP (Server zu Server) ist damit nicht möglich: " +
+            $"{source} → {target}\n\nMindestens eine der beiden Sites nutzt SFTP oder hat FXP abgeschaltet. Direktes FXP (Server zu Server) ist damit nicht möglich: " +
             "die Daten werden von der Quelle heruntergeladen und gleichzeitig zum Ziel hochgeladen. Das läuft über diesen Rechner " +
             "und verbraucht dessen Bandbreite in beide Richtungen.",
-            $"{source} → {target}\n\nAt least one of the two sites uses SFTP, so direct FXP (server to server) is not possible: " +
+            $"{source} → {target}\n\nAt least one of the two sites uses SFTP or has FXP switched off, so direct FXP (server to server) is not possible: " +
             "the data is downloaded from the source and uploaded to the target at the same time. It runs through this computer " +
             "and uses its bandwidth in both directions.");
         var ok = await ShowAsync(Lang.T("Übertragung über diesen Rechner", "Transfer through this computer"), text,
@@ -229,6 +229,14 @@ public sealed class UiCertificatePrompt(DialogService dialogs) : ICertificatePro
 
     public Task<CertificateDecision> AskHostKeyAsync(Site site, SshHostKey key, string? previousKey) =>
         Dispatcher.UIThread.InvokeAsync(() => dialogs.AskHostKeyAsync(site, key, previousKey));
+}
+
+public sealed class UiPasswordPrompt(DialogService dialogs) : IPasswordPrompt
+{
+    public Task<string?> AskAsync(Site site, string? error) => Dispatcher.UIThread.InvokeAsync(() => dialogs.PromptAsync(
+        Lang.T("Passwort", "Password"),
+        (error is null ? "" : error + "\n\n") + Lang.T($"Passwort für {site.DisplayName} ({site.User}@{site.Host}):", $"Password for {site.DisplayName} ({site.User}@{site.Host}):"),
+        password: true));
 }
 
 /// <summary>Asks for existing files; "apply to all" is remembered until <see cref="Reset"/>.</summary>

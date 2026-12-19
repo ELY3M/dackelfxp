@@ -367,7 +367,7 @@ public sealed class SftpRemoteClient(SftpOptions options) : IRemoteClient
             case SftpPermissionDeniedException:
                 return new SftpErrorException(Lang.T($"'{verb}': Zugriff verweigert", $"'{verb}': permission denied"), true, ex);
             case SshAuthenticationException:
-                return new SftpErrorException(Lang.T($"Anmeldung fehlgeschlagen: {ex.Message}", $"Login failed: {ex.Message}"), false, ex);
+                return new SftpErrorException(Lang.T($"Anmeldung fehlgeschlagen: {ex.Message}", $"Login failed: {ex.Message}"), false, ex, isLoginFailure: true);
             case SshConnectionException when _hostKeyRejected:
                 return new SftpErrorException(Lang.T("Host-Key abgelehnt", "Host key rejected"), true, ex);
             case SshConnectionException or SshOperationTimeoutException or SocketException or IOException or ObjectDisposedException or TimeoutException:

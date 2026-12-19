@@ -24,7 +24,7 @@ public sealed class AppServices
         Sites = new SiteStore(Paths);
         Sites.Load();
         Dialogs = new DialogService();
-        Connections = new ConnectionManager(Sites, Settings, new UiCertificatePrompt(Dialogs));
+        Connections = new ConnectionManager(Sites, Settings, new UiCertificatePrompt(Dialogs)) { PasswordPrompt = new UiPasswordPrompt(Dialogs) };
         Queue = new TransferQueue();
         Engine = new TransferEngine(Queue, Connections, Sites, Settings) { ExistsPrompt = new UiExistsPrompt(Dialogs) };
         Scheduler = new Scheduler(Settings);

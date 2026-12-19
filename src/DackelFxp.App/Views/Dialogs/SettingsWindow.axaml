@@ -9,12 +9,13 @@
         Title="{DynamicResource Title_Settings}" Width="900" Height="620" MinWidth="720" MinHeight="480"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
   <Window.Styles>
-    <Style Selector="Grid.form > TextBlock">
-      <Setter Property="VerticalAlignment" Value="Center" />
-      <Setter Property="Margin" Value="0,0,12,0" />
-    </Style>
     <Style Selector="Grid.form > :is(Control)">
       <Setter Property="Margin" Value="0,3" />
+    </Style>
+    <!-- After the general rule, otherwise its margin wins. -->
+    <Style Selector="Grid.form > TextBlock">
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="Margin" Value="0,3,12,3" />
     </Style>
     <Style Selector="NumericUpDown">
       <Setter Property="HorizontalAlignment" Value="Left" />
@@ -79,6 +80,20 @@
             </StackPanel>
           </Grid>
         </ScrollViewer>
+      </TabItem>
+
+      <TabItem Header="{DynamicResource Tab_Connection}">
+        <Grid Classes="form" ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto" Margin="8">
+          <TextBlock Grid.Row="0" Text="{DynamicResource Set_ActiveIp}" />
+          <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding Settings.ActiveExternalIp}" PlaceholderText="{DynamicResource Set_ActiveIpPlaceholder}" Width="300" HorizontalAlignment="Left" />
+          <TextBlock Grid.Row="1" Text="{DynamicResource Set_ActivePorts}" />
+          <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal" Spacing="8">
+            <NumericUpDown Value="{Binding Settings.ActivePortMin}" Minimum="0" Maximum="65535" FormatString="0" />
+            <TextBlock Text="–" VerticalAlignment="Center" />
+            <NumericUpDown Value="{Binding Settings.ActivePortMax}" Minimum="0" Maximum="65535" FormatString="0" />
+          </StackPanel>
+          <TextBlock Grid.Row="2" Grid.ColumnSpan="2" Classes="muted" TextWrapping="Wrap" Margin="0,10,0,0" Text="{DynamicResource Set_ActiveHelp}" />
+        </Grid>
       </TabItem>
 
       <TabItem Header="{DynamicResource Tab_FileExists}">

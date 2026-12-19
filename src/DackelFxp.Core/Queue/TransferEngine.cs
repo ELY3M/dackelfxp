@@ -101,9 +101,8 @@ public sealed class TransferEngine : IAsyncDisposable
 
     public async Task StopAsync()
     {
-        var cts = _stopCts;
-        if (cts is null) return;
-        _stopCts = null;
+        // Several workers may stop the queue at the same time.
+        if (Interlocked.Exchange(ref _stopCts, null) is not { } cts) return;
         cts.Cancel();
         foreach (var running in _running.Values) running.Cancel();
         Task[] workers;
@@ -244,6 +243,14 @@ public sealed class TransferEngine : IAsyncDisposable
 
     private void HandleFailure(QueueItem item, Exception ex)
     {
+        if (ex is LoginCanceledException)
+        {
+            // Every further item of the site would ask again, so a canceled prompt stops the queue.
+            item.Error = ex.Message;
+            item.Status = QueueStatus.Pending;
+            _ = StopAsync();
+            return;
+        }
         item.Attempts++;
         item.Error = ex.Message;
         var site = ResolveSite(item.Source) ?? ResolveSite(item.Target);
@@ -350,7 +357,7 @@ public sealed class TransferEngine : IAsyncDisposable
         {
             fs.SetLength(target.Offset);
             fs.Seek(target.Offset, SeekOrigin.Begin);
-            await client.DownloadAsync(item.Source.Path, fs, target.Offset, progress, _connections.GetLimiter(site), ct).ConfigureAwait(false);
+            await client.DownloadAsync(item.Source.Path, fs, target.Offset, progress, _connections.GetDownloadLimiter(site), ct).ConfigureAwait(false);
         }
         progress.Complete();
 
@@ -381,7 +388,7 @@ public sealed class TransferEngine : IAsyncDisposable
         var progress = new ProgressTracker(item, target.Offset);
         attempt.Begin(target.Offset, progress);
         await using (var fs = new FileStream(local.FullName, FileMode.Open, FileAccess.Read, FileShare.Read, 64 * 1024, useAsync: true))
-            await client.UploadAsync(fs, target.Path, target.Offset, progress, _connections.GetLimiter(site), ct).ConfigureAwait(false);
+            await client.UploadAsync(fs, target.Path, target.Offset, progress, _connections.GetUploadLimiter(site), ct).ConfigureAwait(false);
         progress.Complete();
 
         if (_settings.Current.PreserveTimestamps)
@@ -413,8 +420,8 @@ public sealed class TransferEngine : IAsyncDisposable
             () => RemoteExistsAsync(dst.Client, item.Target.Path, ct), canResume: true).ConfigureAwait(false);
         if (resolved is not { } target) return Lang.T("Ziel existiert", "target exists");
 
-        // FXP needs two FTP servers; with SFTP on either side the data runs through this client.
-        if (src.Client is not FtpClient srcFtp || dst.Client is not FtpClient dstFtp)
+        // FXP needs two FTP servers; with SFTP on either side or FXP switched off the data runs through this client.
+        if (!sourceSite.SupportsFxp || !targetSite.SupportsFxp || src.Client is not FtpClient srcFtp || dst.Client is not FtpClient dstFtp)
         {
             await RelayAsync(item, attempt, src, dst, target.Offset, target.Path, ct).ConfigureAwait(false);
             return null;
@@ -467,7 +474,7 @@ public sealed class TransferEngine : IAsyncDisposable
             try
             {
                 await using var stream = pipe.Writer.AsStream(leaveOpen: true);
-                await src.Client.DownloadAsync(item.Source.Path, stream, offset, null, _connections.GetLimiter(src.Site), linked.Token).ConfigureAwait(false);
+                await src.Client.DownloadAsync(item.Source.Path, stream, offset, null, _connections.GetDownloadLimiter(src.Site), linked.Token).ConfigureAwait(false);
                 await pipe.Writer.CompleteAsync().ConfigureAwait(false);
             }
             catch (Exception ex)
@@ -488,7 +495,7 @@ public sealed class TransferEngine : IAsyncDisposable
                 linked.Token.ThrowIfCancellationRequested();
 
                 await using var stream = pipe.Reader.AsStream(leaveOpen: true);
-                await dst.Client.UploadAsync(stream, targetPath, offset, progress, _connections.GetLimiter(dst.Site), linked.Token).ConfigureAwait(false);
+                await dst.Client.UploadAsync(stream, targetPath, offset, progress, _connections.GetUploadLimiter(dst.Site), linked.Token).ConfigureAwait(false);
                 await pipe.Reader.CompleteAsync().ConfigureAwait(false);
             }
             catch (Exception ex)

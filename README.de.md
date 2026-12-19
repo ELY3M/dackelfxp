@@ -12,13 +12,14 @@ Vorbild ist FlashFXP: zwei Browser-Seiten, Site-Manager, Queue und Site-zu-Site-
 - **Protokolle:** FTP, FTPS explizit (`AUTH TLS`) und implizit (Port 990), `PROT P/C`, `CCC`, TLS 1.2/1.3
   - Automatischer Wechsel auf TLS 1.2, wenn der Server Session-Reuse auf der Datenverbindung verlangt (z. B. vsftpd `require_ssl_reuse`)
   - Zertifikatsprüfung mit Dialog, Fingerprint pro Site speicherbar
+  - Anmeldung mit gespeichertem Passwort, mit Passwortabfrage beim Verbinden oder anonym; Befehle nach dem Login pro Site
   - Client-Zertifikate pro Site (`.pfx`/`.p12` oder `.pem` mit privatem Schlüssel, optional mit Passphrase)
 - **SFTP** (SSH, über [SSH.NET](https://github.com/sshnet/SSH.NET)): Anmeldung mit Passwort und/oder privater Schlüsseldatei (OpenSSH, PKCS#8 oder PuTTY `.ppk`, optional mit Passphrase); der Host-Key wird beim ersten Verbinden per Dialog geprüft und kann pro Site gespeichert werden – ein geänderter Key wird als Warnung gemeldet
 - **FXP:** Site-zu-Site, **Secure FXP per SSCN (PASV- oder PORT-Seite) und CPSV**, `PRET` (drftpd), Resume per `REST`, Fallback auf die andere PASV-Richtung. Die funktionierende Variante wird pro Site-Paar gemerkt.
-- **Datenverbindung:** PASV, EPSV, PORT, EPRT, Port-Bereich und externe IP für aktiven Modus, NAT-Korrektur bei privaten PASV-Adressen
+- **Datenverbindung:** PASV, EPSV, PORT, EPRT, Port-Bereich und externe IP für aktiven Modus (*Einstellungen → Verbindung*), NAT-Korrektur bei privaten PASV-Adressen
 - **Listing:** MLSD, `LIST -al`, `STAT -l`; Parser für Unix (inkl. glftpd/drftpd), Windows/IIS und MLSD; Zeitzone und Zeichensatz pro Site
-- **Site-zu-Site mit SFTP:** FXP braucht zwei FTP-Server. Ist eine Seite SFTP, laufen die Daten stattdessen durch DackelFXP (Download und Upload gleichzeitig, mit Byte-Fortschritt und Resume); vor der ersten solchen Übertragung erscheint ein Hinweis
-- **Queue:** Download, Upload und FXP, Ordner werden rekursiv aufgelöst, mehrere parallele Slots, Retry mit Pause, Speedlimit (global und pro Site), Speichern und Laden, Pausieren, Umsortieren
+- **Site-zu-Site über diesen Rechner:** FXP braucht zwei FTP-Server. Ist eine Seite SFTP oder ist direktes FXP im Site-Manager abgeschaltet, laufen die Daten stattdessen durch DackelFXP (Download und Upload gleichzeitig, mit Byte-Fortschritt und Resume); vor der ersten solchen Übertragung erscheint ein Hinweis
+- **Queue:** Download, Upload und FXP, Ordner werden rekursiv aufgelöst, mehrere parallele Slots, Retry mit Pause, Speedlimit (global, pro Site getrennt für Download und Upload), Speichern und Laden, Pausieren, Umsortieren
 - **Datei existiert:** eigene Regel für Ziel kleiner, gleich groß oder größer (Fortsetzen, Überspringen, Überschreiben, Umbenennen, Nachfragen)
 - **Skiplisten / Prioritäten:** Wildcard und Regex, z. B. `.sfv`/`.nfo` zuerst, `Sample` zuletzt
 - **Statistik** (Menü *Statistik*, eigenes Fenster): Download-, Upload- und FXP-Mengen für heute, diese Woche, diesen Monat, dieses Jahr und gesamt, Durchschnittsgeschwindigkeit, Dateien und Fehler je Zeitraum, Diagramm der letzten 30 Tage, Top-Sites, größte Datei, schnellste Übertragung, stärkster Tag und aktivste Stunde, Upload/Download-Verhältnis. Gespeichert in einer lokalen SQLite-Datenbank (`stats.db` im Konfigurationsordner).

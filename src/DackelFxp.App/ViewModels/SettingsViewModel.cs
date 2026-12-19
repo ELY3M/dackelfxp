@@ -1,5 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
+using System.Net;
+using System.Net.Sockets;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using DackelFxp.App.Services;
@@ -178,7 +180,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             $"New storage location:\n{target}\n\n{data}\n\nDackelFXP saves the settings and restarts; running transfers are aborted.");
         if (!await _services.Dialogs.ConfirmAsync(title, message, Lang.T("Neu starten", "Restart"), Lang.T("Abbrechen", "Cancel"))) return;
 
-        Save();
+        if (!await TrySaveAsync()) return;
         _services.PendingLocation = (kind, customRoot);
         _services.Dialogs.Owner?.Close();
     }
@@ -257,9 +259,29 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
-    private void Save()
+    /// <summary>Error text for unusable active mode values, null if they are fine.</summary>
+    internal string? CheckActiveMode()
     {
+        var text = Settings.ActiveExternalIp = (Settings.ActiveExternalIp ?? "").Trim();
+        // TryParse also accepts short forms like "1", so count the dots.
+        if (text.Length > 0 && !(IPAddress.TryParse(text, out var ip) && (ip.AddressFamily == AddressFamily.InterNetworkV6 || text.Count(c => c == '.') == 3)))
+            return Lang.T($"\"{text}\" ist keine gültige IP-Adresse (Active Mode).", $"\"{text}\" is not a valid IP address (active mode).");
+        var (min, max) = (Settings.ActivePortMin, Settings.ActivePortMax);
+        if ((min, max) != (0, 0) && (min == 0 || max < min))
+            return Lang.T("Der Portbereich für Active Mode ist ungültig: entweder beide Felder auf 0 oder von klein nach groß.", "The port range for active mode is invalid: set both fields to 0 or enter the lower port first.");
+        return null;
+    }
+
+    [RelayCommand]
+    private Task SaveAsync() => TrySaveAsync();
+
+    private async Task<bool> TrySaveAsync()
+    {
+        if (CheckActiveMode() is { } error)
+        {
+            await _services.Dialogs.ShowMessageAsync(Lang.T("Einstellungen", "Settings"), error);
+            return false;
+        }
         FlushRules();
         Settings.SkipLists = [.. SkipLists];
         Settings.CustomCommands = [.. Commands];
@@ -272,6 +294,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         App.ApplyFont(Settings.FontFamily, Settings.ListFontSize);
         _services.Engine.ApplySlotCount();
         Close?.Invoke();
+        return true;
     }
 
     [RelayCommand]
