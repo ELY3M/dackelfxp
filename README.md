@@ -111,6 +111,7 @@ tools/                Dev FTP server, icon generator, release script
 ## Known limitations
 
 - No proxy/bouncer support; SFTP has no SSH agent (Pageant/ssh-agent) support
+- SFTP needs an `sftp-server` on the remote side; there is no SCP fallback (affects some embedded devices running Dropbear)
 - Raw and custom commands (`SITE ...`) only work on FTP sites
 - Secure FXP (SSCN/CPSV) is tested against the built-in test server, but not against real glftpd/drftpd/ioFTPD servers
 - FXP transfers show no byte progress, only the elapsed time (the data flows directly between the servers)

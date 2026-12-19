@@ -84,7 +84,19 @@ public sealed class SftpRemoteClient(SftpOptions options) : IRemoteClient
         sftp.ErrorOccurred += (_, e) => WriteLog(FtpLogKind.Error, e.Exception.Message);
         _sftp = sftp;
 
-        await sftp.ConnectAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await sftp.ConnectAsync(ct).ConfigureAwait(false);
+        }
+        catch (SshException ex) when (info.IsAuthenticated && ex is not (SshConnectionException or SshOperationTimeoutException or SftpException))
+        {
+            // The login worked, but the SFTP subsystem was refused or closed right away. Typical for embedded
+            // devices running Dropbear without an sftp-server binary.
+            DisposeSession();
+            throw new SftpErrorException(Lang.T(
+                $"Anmeldung erfolgreich, aber der Server konnte SFTP nicht starten (vermutlich kein sftp-server installiert; SCP wird nicht unterstützt): {ex.Message}",
+                $"Login succeeded, but the server could not start SFTP (probably no sftp-server installed; SCP is not supported): {ex.Message}"), true, ex);
+        }
         ServerVersion = info.ServerVersion;
         WriteLog(FtpLogKind.Info, Lang.T(
             $"Angemeldet als {Options.User} ({info.ServerVersion}, {info.CurrentServerEncryption}, SFTP v{sftp.ProtocolVersion})",

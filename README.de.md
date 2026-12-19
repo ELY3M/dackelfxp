@@ -111,6 +111,7 @@ tools/                Dev-FTP-Server, Icon-Generator, Release-Skript
 ## Bekannte Grenzen
 
 - Keine Proxy-/Bouncer-Unterstützung; bei SFTP keine Unterstützung für SSH-Agenten (Pageant/ssh-agent)
+- SFTP braucht einen `sftp-server` auf der Gegenseite; es gibt keinen SCP-Fallback (betrifft manche Embedded-Geräte mit Dropbear)
 - Raw- und Benutzerbefehle (`SITE ...`) funktionieren nur bei FTP-Sites
 - Secure FXP (SSCN/CPSV) ist gegen den eingebauten Test-Server geprüft, aber nicht gegen echte glftpd/drftpd/ioFTPD-Server
 - FXP-Transfers zeigen keinen Byte-Fortschritt, nur die Laufzeit (die Daten fließen direkt zwischen den Servern)

@@ -10,6 +10,10 @@ services:
   sftp:
     build: ./openssh
     init: true
+  # SSH server without an sftp-server binary, like on many embedded devices.
+  no-sftp:
+    build: ./dropbear
+    init: true
   # Requires a client certificate; a fresh one is created on every start and shared with the tests.
   ftp-cert:
     build: ./vsftpd
@@ -22,7 +26,7 @@ services:
                exec /usr/sbin/vsftpd -orequire_cert=YES -ovalidate_cert=YES -oca_certs_file=/tmp/cert.pem /etc/vsftpd.conf"
   tests:
     image: mcr.microsoft.com/dotnet/sdk:10.0-noble
-    depends_on: [ftp-a, ftp-b, sftp, ftp-cert]
+    depends_on: [ftp-a, ftp-b, sftp, no-sftp, ftp-cert]
     working_dir: /src
     volumes:
       - ../../..:/repo:ro
@@ -33,6 +37,7 @@ services:
       DACKELFXP_IT_CERT_HOST: ftp-cert
       DACKELFXP_IT_CERT_FILE: /certs/client.pem
       DACKELFXP_IT_SFTP: sftp
+      DACKELFXP_IT_NO_SFTP: no-sftp
       DACKELFXP_IT_SFTP_USER: dackel
       DACKELFXP_IT_SFTP_PASSWORD: dackel
       DACKELFXP_IT_SFTP_DIR: /home/dackel/upload
