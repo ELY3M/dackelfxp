@@ -133,6 +133,35 @@ public sealed class UiFixture : IAsyncDisposable
 public class MainWindowTests
 {
     [AvaloniaFact]
+    public async Task Recursive_Search_Finds_Hidden_Files_And_Queues_A_Download_From_The_Result()
+    {
+        byte[] data = [7, 8, 9];
+        await using var ui = await UiFixture.CreateAsync(server =>
+        {
+            server.Directories["/incoming/.hidden"] = true;
+            server.Files["/incoming/.hidden/Preview.txt"] = data;
+        });
+        var remote = Assert.IsType<DackelFxp.Core.Browsing.RemoteBrowser>(ui.Vm.Left.Browser);
+        var listing = await remote.ListRecursivelyAsync(ui.Vm.Left.CurrentPath, TestContext.Current.CancellationToken);
+        Assert.False(listing.IsPartial);
+        var model = new RecursiveListingViewModel(listing) { Search = " pREVIEW " };
+        var file = Assert.Single(model.Results);
+        Assert.Equal("/incoming/.hidden/Preview.txt", file.Path);
+
+        await ui.Vm.Left.RecursiveDownloadHandler!(ui.Vm.Left, remote, file, false, ui.Window);
+        var queued = Assert.Single(ui.Services.Queue.Snapshot());
+        Assert.Equal(TransferKind.Download, queued.Kind);
+        Assert.Equal(file.Path, queued.Source.Path);
+        Assert.Equal(Path.Combine(ui.LocalDir, "Preview.txt"), queued.Target.Path);
+        Assert.False(File.Exists(queued.Target.Path));
+        Assert.Equal("/incoming", ui.Vm.Left.CurrentPath);
+
+        ui.Vm.Queue.Start();
+        await UiFixture.WaitUntilAsync(() => ui.Services.Queue.Snapshot().Any(item => item.Status == QueueStatus.Done));
+        Assert.Equal(data, await File.ReadAllBytesAsync(queued.Target.Path, TestContext.Current.CancellationToken));
+    }
+
+    [AvaloniaFact]
     public async Task Drag_Remote_Folder_To_Local_Pane_Downloads_It()
     {
         await using var ui = await UiFixture.CreateAsync();

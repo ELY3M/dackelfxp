@@ -89,6 +89,7 @@
           <MenuItem Header="{DynamicResource Ctx_Chmod}" Command="{Binding ChmodCommand}" IsVisible="{Binding IsRemote}" />
           <Separator />
           <MenuItem Header="{DynamicResource Ctx_SendCommand}" Command="{Binding RawCommandCommand}" IsVisible="{Binding IsRemote}" />
+          <MenuItem Header="{DynamicResource Listing_Open}" Command="{Binding SearchRecursivelyCommand}" IsVisible="{Binding IsRemote}" />
           <MenuItem Header="{DynamicResource Ctx_CustomCommands}" ItemsSource="{Binding CustomCommands}" IsVisible="{Binding IsRemote}">
             <MenuItem.ItemContainerTheme>
               <ControlTheme TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}" x:DataType="settings:CustomCommand">

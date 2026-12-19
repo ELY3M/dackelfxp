@@ -41,6 +41,7 @@ public sealed partial class BrowserPaneViewModel : ObservableObject
 
     /// <summary>Set by the main view model: transfer the given entries to the other pane.</summary>
     public Func<BrowserPaneViewModel, IReadOnlyList<FileEntryViewModel>, bool, Task>? TransferHandler { get; set; }
+    public Func<BrowserPaneViewModel, RemoteBrowser, RecursiveListingEntry, bool, Avalonia.Controls.Window, Task>? RecursiveDownloadHandler { get; set; }
 
     /// <summary>Set by the main view model: upload local paths dropped from the OS file manager.</summary>
     public Func<BrowserPaneViewModel, IReadOnlyList<string>, Task>? ExternalDropHandler { get; set; }
@@ -319,6 +320,25 @@ public sealed partial class BrowserPaneViewModel : ObservableObject
     }
 
     [RelayCommand]
+    private Task SearchRecursivelyAsync()
+    {
+        if (Browser is not RemoteBrowser remote) return Task.CompletedTask;
+        var path = CurrentPath;
+        return RunAsync(Lang.T("Rekursive Liste wird geladen…", "Loading recursive listing…"), async ct =>
+        {
+            var listing = await remote.ListRecursivelyAsync(path, ct);
+            if (ct.IsCancellationRequested || !ReferenceEquals(Browser, remote)) return;
+            var title = Lang.T($"Rekursive Suche – {remote.Title}", $"Recursive search – {remote.Title}");
+            var window = new DackelFxp.App.Views.Dialogs.RecursiveListingWindow(title, listing,
+                folder => ReferenceEquals(Browser, remote) ? NavigateAsync(folder) : Task.CompletedTask,
+                (file, start, owner) => RecursiveDownloadHandler?.Invoke(this, remote, file, start, owner) ?? Task.CompletedTask);
+            if (_services.Dialogs.Owner is { } parent) window.Show(parent);
+            else window.Show();
+            StatusText = "";
+        });
+    }
+
+    [RelayCommand]
     private async Task RawCommandAsync()
     {
         if (Browser is not RemoteBrowser remote) return;
@@ -350,6 +370,12 @@ public sealed partial class BrowserPaneViewModel : ObservableObject
     public async Task SendCommandsAsync(IReadOnlyList<string> commands)
     {
         if (Browser is not RemoteBrowser remote || commands.Count == 0) return;
+        if (commands.Count == 1 && commands[0].Trim().Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries)
+            is [var verb, "-AR"] && verb.Equals("LIST", StringComparison.OrdinalIgnoreCase))
+        {
+            await SearchRecursivelyAsync();
+            return;
+        }
         ShowLog?.Invoke();
         try
         {

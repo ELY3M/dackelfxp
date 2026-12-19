@@ -1,0 +1,39 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:DackelFxp.App.ViewModels"
+        xmlns:browsing="using:DackelFxp.Core.Browsing"
+        x:Class="DackelFxp.App.Views.Dialogs.RecursiveListingWindow"
+        x:DataType="vm:RecursiveListingViewModel"
+        Width="800" Height="520" MinWidth="460" MinHeight="300"
+        WindowStartupLocation="CenterOwner">
+  <Window.Resources>
+    <ContextMenu x:Key="FileActions">
+      <MenuItem Header="{DynamicResource Listing_Download}" Click="DownloadFile" />
+      <MenuItem Header="{DynamicResource Listing_Queue}" Click="QueueFile" />
+    </ContextMenu>
+  </Window.Resources>
+  <DockPanel Margin="12">
+    <TextBox x:Name="SearchBox" DockPanel.Dock="Top" Text="{Binding Search}"
+             PlaceholderText="{DynamicResource Listing_Search}" Margin="0,0,0,8" />
+        <DockPanel Margin="0,8,0,0">
+          <Grid DockPanel.Dock="Bottom" ColumnDefinitions="Auto,*" ColumnSpacing="12" Margin="0,8,0,0">
+            <TextBlock Text="{Binding Summary}" />
+            <TextBlock Grid.Column="1" Text="{DynamicResource Listing_OpenFolderHint}" Classes="muted" TextWrapping="Wrap" />
+          </Grid>
+          <ListBox x:Name="ResultList" ItemsSource="{Binding Results}" DoubleTapped="OpenDoubleTappedFolder"
+                   KeyDown="OpenSelectedFolder" ContextRequested="ShowFileActions">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="browsing:RecursiveListingEntry">
+                <StackPanel Orientation="Horizontal" Spacing="8" ToolTip.Tip="{Binding Path}">
+                  <PathIcon Width="14" Height="14" Data="{StaticResource FolderIcon}" Foreground="Goldenrod"
+                            IsVisible="{Binding IsDirectory}" />
+                  <PathIcon Width="14" Height="14" Data="{StaticResource FileIcon}" Foreground="SteelBlue"
+                            IsVisible="{Binding !IsDirectory}" />
+                  <TextBlock Text="{Binding Path}" />
+                </StackPanel>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </DockPanel>
+  </DockPanel>
+</Window>

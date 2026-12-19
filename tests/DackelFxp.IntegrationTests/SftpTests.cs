@@ -322,6 +322,43 @@ public sealed class SftpTests : IAsyncLifetime
         }
     }
 
+    [Fact]
+    public async Task Browser_Lists_Nested_Hidden_Sftp_Paths()
+    {
+        RequireServer();
+        var folder = $"{_dir}/.hidden";
+        var file = $"{folder}/sample.txt";
+        await using var client = Client();
+        await client.ConnectAsync(Ct);
+        await client.MakeDirectoryAsync(folder, Ct);
+        using var content = new MemoryStream([1, 2, 3]);
+        await client.UploadAsync(content, file, ct: Ct);
+
+        var root = Directory.CreateTempSubdirectory("dackel-listing").FullName;
+        var paths = new AppPaths(Path.Combine(root, "config"));
+        var sites = new SiteStore(paths);
+        sites.Load();
+        await using var connections = new ConnectionManager(sites, new SettingsStore(paths), new TrustingPrompt());
+        try
+        {
+            var site = new Site
+            {
+                Name = "sftp", Protocol = SiteProtocol.Sftp, Host = Host, Port = Port, User = User, Password = Password,
+                PrivateKeyPath = Key, KeyPassphrase = KeyPassphrase,
+            };
+            var browser = new DackelFxp.Core.Browsing.RemoteBrowser(connections, site);
+            var listing = await browser.ListRecursivelyAsync(_dir, Ct);
+            Assert.False(listing.IsPartial);
+            Assert.Contains(listing.Entries, entry => entry.Path == folder && entry.IsDirectory);
+            Assert.Contains(listing.Entries, entry => entry.Path == file && entry.Size == 3 && !entry.IsDirectory);
+        }
+        finally
+        {
+            await connections.DisconnectAllAsync();
+            StatsCleanup(root);
+        }
+    }
+
     private static async Task RunAsync(TransferEngine engine)
     {
         var done = new TaskCompletionSource();

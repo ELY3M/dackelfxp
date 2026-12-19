@@ -135,6 +135,12 @@ public sealed class RemoteBrowser(ConnectionManager connections, Site site) : IB
         return (conn.Client.WorkingDirectory, entries);
     }
 
+    public async Task<RecursiveListingResult> ListRecursivelyAsync(string path, CancellationToken ct)
+    {
+        await using var conn = await connections.RentAsync(site, ct).ConfigureAwait(false);
+        return await RecursiveListing.ScanAsync(conn.Client, path, ct).ConfigureAwait(false);
+    }
+
     private static BrowserEntry ToEntry(FtpListItem i) => new(
         i.Name, i.Type == FtpItemType.Directory, i.Size, i.Modified, i.Permissions, i.Owner, i.Group, i.LinkTarget,
         i.Type == FtpItemType.Link);

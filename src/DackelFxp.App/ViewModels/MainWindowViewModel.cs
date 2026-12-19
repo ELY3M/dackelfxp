@@ -1,3 +1,4 @@
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -9,6 +10,7 @@ using DackelFxp.Core.Settings;
 using DackelFxp.Core.Sites;
 using DackelFxp.Core.Tools;
 using DackelFxp.Ftp;
+using DackelFxp.Ftp.Protocol;
 
 namespace DackelFxp.App.ViewModels;
 
@@ -23,6 +25,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Right = new BrowserPaneViewModel(services, isLeft: false) { TransferHandler = TransferAsync, ExternalDropHandler = UploadDroppedAsync };
         Left.Other = Right;
         Right.Other = Left;
+        Left.RecursiveDownloadHandler = Right.RecursiveDownloadHandler = DownloadFromListingAsync;
         Left.IsActive = true;
         Left.ShowLog = Right.ShowLog = () => BottomTabIndex = 1;
         Queue = new QueueViewModel(services);
@@ -165,6 +168,54 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }).ToList();
         _services.Queue.Add(items);
         if (startNow) Queue.Start();
+    }
+
+    private async Task DownloadFromListingAsync(BrowserPaneViewModel pane, RemoteBrowser remote, RecursiveListingEntry file,
+        bool startNow, Avalonia.Controls.Window owner)
+    {
+        var title = Lang.T("Rekursive Suche", "Recursive search");
+        var name = FtpPath.GetName(file.Path);
+        if (file.IsDirectory || !file.HasSafePath || !EntryName.IsSafeLocal(name))
+        {
+            await _services.Dialogs.ShowMessageAsync(title, new UnsafeEntryNameException(name).Message);
+            return;
+        }
+        if (!StillConnected()) { await ShowStaleAsync(); return; }
+
+        var directory = pane.Other is { IsRemote: false, CurrentPath.Length: > 0 } local ? local.CurrentPath : null;
+        if (directory is null)
+        {
+            var folders = await owner.StorageProvider.OpenFolderPickerAsync(new Avalonia.Platform.Storage.FolderPickerOpenOptions
+            {
+                Title = Lang.T("Downloadziel wählen", "Choose download destination"),
+            });
+            directory = folders.FirstOrDefault()?.TryGetLocalPath();
+        }
+        if (directory is null) return;
+        if (!StillConnected()) { await ShowStaleAsync(); return; }
+
+        try
+        {
+            _services.Queue.Add([new QueueItem
+            {
+                Kind = TransferKind.Download, Size = file.Size, Modified = file.Modified,
+                Source = new TransferEndpoint(remote.Site.Id, file.Path, remote.Title),
+                Target = new TransferEndpoint(null, Path.Combine(Path.GetFullPath(directory), name)),
+            }]);
+            if (startNow) Queue.Start();
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or InvalidOperationException)
+        {
+            await _services.Dialogs.ShowMessageAsync(title, ex.Message);
+        }
+
+        bool StillConnected() => ReferenceEquals(pane.Browser, remote) &&
+            _services.Sites.Find(remote.Site.Id) is { } site && site.Protocol == remote.Site.Protocol &&
+            site.Host.Equals(remote.Site.Host, StringComparison.OrdinalIgnoreCase) && site.Port == remote.Site.Port &&
+            site.LoginUser == remote.Site.LoginUser && site.TlsMode == remote.Site.TlsMode;
+
+        Task ShowStaleAsync() => _services.Dialogs.ShowMessageAsync(title,
+            Lang.T("Die verbundene Site hat sich geändert. Starte die Suche erneut.", "The pane changed sites. Run the search again."));
     }
 
     private Task UploadDroppedAsync(BrowserPaneViewModel target, IReadOnlyList<string> paths)

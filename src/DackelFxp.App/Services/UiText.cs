@@ -6,6 +6,11 @@ public static class UiText
     public static readonly IReadOnlyDictionary<string, (string De, string En)> Entries = new Dictionary<string, (string, string)>
     {
         ["Btn_Cancel"] = ("Abbrechen", "Cancel"),
+        ["Listing_Open"] = ("Rekursive Suche…", "Recursive search…"),
+        ["Listing_Search"] = ("Pfade durchsuchen", "Search paths"),
+        ["Listing_Download"] = ("Jetzt herunterladen", "Download now"),
+        ["Listing_Queue"] = ("Download in Warteschlange", "Queue download"),
+        ["Listing_OpenFolderHint"] = ("Ordner per Doppelklick öffnen", "Double-click a folder to open it"),
         ["Btn_Clear"] = ("Leeren", "Clear"),
         ["Btn_Close"] = ("Schließen", "Close"),
         ["Btn_Connect"] = ("Verbinden", "Connect"),
