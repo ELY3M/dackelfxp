@@ -110,6 +110,40 @@ public sealed class SiteStore
         Changed?.Invoke();
     }
 
+    public (int Added, int Skipped) ImportFlashFxp(IReadOnlyList<Site> selection, bool includeLoginCommands = false)
+    {
+        int added;
+        lock (_lock)
+        {
+            var names = _file.Sites.Select(site => (site.Group.ToUpperInvariant(), site.Name.ToUpperInvariant())).ToHashSet();
+            var incoming = selection.Where(site => names.Add((site.Group.ToUpperInvariant(), site.Name.ToUpperInvariant())))
+                .Select(site => site.Clone()).ToList();
+            added = incoming.Count;
+            if (added == 0) return (0, selection.Count);
+            var groups = _file.Groups.ToHashSet(StringComparer.Ordinal);
+            foreach (var site in incoming)
+            {
+                site.Id = Guid.NewGuid();
+                if (!includeLoginCommands) site.LoginCommands = "";
+                for (var group = site.Group; group.Length > 0;)
+                {
+                    groups.Add(group);
+                    var slash = group.LastIndexOf('/');
+                    group = slash < 0 ? "" : group[..slash];
+                }
+            }
+            var merged = new SitesFile
+            {
+                MasterSalt = _file.MasterSalt, MasterVerifier = _file.MasterVerifier,
+                Sites = [.. _file.Sites, .. incoming], Groups = [.. groups],
+            };
+            SaveCore(merged);
+            _file = merged;
+        }
+        Changed?.Invoke();
+        return (added, selection.Count - added);
+    }
+
     public void Remove(Guid id)
     {
         lock (_lock)
@@ -167,10 +201,12 @@ public sealed class SiteStore
 
     private string ProtectOptional(string value) => value.Length == 0 ? "" : _protector!.Protect(value);
 
-    private void SaveCore()
+    private void SaveCore() => SaveCore(_file);
+
+    private void SaveCore(SitesFile file)
     {
         if (_protector is null) throw new InvalidOperationException(Lang.T("Site-Liste ist gesperrt (Master-Passwort)", "Site list is locked (master password)"));
-        foreach (var site in _file.Sites)
+        foreach (var site in file.Sites)
         {
             if (site.LoginType != SiteLoginType.Password) site.Password = "";
             site.ProtectedPassword = _protector.Protect(site.Password);
@@ -179,10 +215,10 @@ public sealed class SiteStore
         }
         var persisted = new SitesFile
         {
-            MasterSalt = _file.MasterSalt,
-            MasterVerifier = _file.MasterVerifier,
-            Groups = _file.Groups,
-            Sites = _file.Sites.Where(s => !s.IsTemporary).ToList(),
+            MasterSalt = file.MasterSalt,
+            MasterVerifier = file.MasterVerifier,
+            Groups = file.Groups,
+            Sites = file.Sites.Where(s => !s.IsTemporary).ToList(),
         };
         Json.Save(_paths.SitesFile, persisted);
         AppPaths.RestrictToUser(_paths.SitesFile);

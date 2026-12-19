@@ -13,4 +13,7 @@
     <ProjectReference Include="..\..\src\DackelFxp.Core\DackelFxp.Core.csproj" />
     <Compile Include="..\DackelFxp.Ftp.Tests\FakeFtpServer.cs" Link="FakeFtpServer.cs" />
   </ItemGroup>
+  <ItemGroup>
+    <None Update="TestData/FlashFXP/*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

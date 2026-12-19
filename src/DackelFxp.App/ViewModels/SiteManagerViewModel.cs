@@ -1,7 +1,11 @@
 using System.Collections.ObjectModel;
+using System.Xml;
+using Avalonia.Controls;
+using Avalonia.Platform.Storage;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using DackelFxp.App.Services;
+using DackelFxp.App.Views.Dialogs;
 using DackelFxp.Core.Sites;
 using DackelFxp.Ftp;
 using DackelFxp.Ftp.Protocol;
@@ -24,6 +28,50 @@ public sealed partial class SiteTreeNode : ObservableObject
 
 public sealed partial class SiteManagerViewModel : ObservableObject
 {
+    public string FlashFxpImportLabel => Lang.T("FlashFXP-Import…", "Import FlashFXP…");
+
+    [RelayCommand]
+    private async Task ImportFlashFxpAsync(Window? owner)
+    {
+        if (owner is null) return;
+        var title = Lang.T("Aus FlashFXP importieren", "Import from FlashFXP");
+        try
+        {
+            var files = await owner.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = title,
+                FileTypeFilter = [new FilePickerFileType("FlashFXP") { Patterns = ["*.ftp", "*.dat"] }],
+            });
+            if (files.FirstOrDefault()?.TryGetLocalPath() is not { } path) return;
+            var preview = await Task.Run(() => FlashFxpImport.Read(path));
+            if (preview.Sites.Count == 0)
+            {
+                await _services.Dialogs.ShowMessageAsync(title, Lang.T("Keine importierbaren Sites gefunden.", "No importable sites found."));
+                return;
+            }
+            var selected = await new FlashFxpImportWindow(preview).ShowDialog<FlashFxpSelection?>(owner);
+            if (selected is null || selected.Sites.Count == 0) return;
+            var (added, skipped) = _services.Sites.ImportFlashFxp(selected.Sites, selected.IncludeLoginCommands);
+            if (added > 0)
+            {
+                var edit = EditSite;
+                Rebuild(edit?.Id);
+                EditSite = edit;
+                OnPropertyChanged(nameof(Bookmarks));
+            }
+            await _services.Dialogs.ShowMessageAsync(title, Lang.T(
+                $"{added} importiert, {skipped} bereits vorhanden, {preview.Invalid} ungültig.",
+                $"{added} imported, {skipped} already present, {preview.Invalid} invalid."));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or XmlException or InvalidOperationException or InvalidDataException)
+        {
+            // Parse errors can include text from the file. Do not display credentials from an invalid export.
+            await _services.Dialogs.ShowMessageAsync(title, Lang.T(
+                "Import fehlgeschlagen. Wähle einen unverschlüsselten .ftp-Export oder eine unverschlüsselte Sites.dat.",
+                "Import failed. Choose an unencrypted .ftp export or an unencrypted Sites.dat file."));
+        }
+    }
+
     private readonly AppServices _services;
 
     public SiteManagerViewModel(AppServices services)

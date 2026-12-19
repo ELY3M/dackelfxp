@@ -22,6 +22,7 @@
       <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Spacing="6">
         <Button Content="{DynamicResource Site_NewSite}" Command="{Binding NewSiteCommand}" />
         <Button Content="{DynamicResource Site_NewGroup}" Command="{Binding NewGroupCommand}" />
+        <Button Content="{Binding FlashFxpImportLabel}" Command="{Binding ImportFlashFxpCommand}" CommandParameter="{Binding $parent[Window]}" />
         <Button Content="{DynamicResource Btn_Copy}" Command="{Binding DuplicateCommand}" IsEnabled="{Binding HasSite}" />
         <Button Content="{DynamicResource Ctx_Delete}" Command="{Binding DeleteCommand}" />
       </StackPanel>
