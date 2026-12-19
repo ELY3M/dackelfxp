@@ -215,7 +215,15 @@ public sealed class FtpClient : IRemoteClient
     /// final one (multi-reply SITE commands), so nothing stays behind in the connection.
     /// </summary>
     public Task<IReadOnlyList<FtpReply>> ExecuteRawAsync(string command, CancellationToken ct = default) =>
-        RunAsync(() => _control.ExecuteCollectAsync(command, TimeSpan.FromMilliseconds(400), ct), ct);
+        RunAsync(async () =>
+        {
+            var replies = await _control.ExecuteCollectAsync(command, TimeSpan.FromMilliseconds(400), ct).ConfigureAwait(false);
+            // Otherwise the next listing would take the new directory for the old one.
+            if (IsChangeDirectoryCommand(command)) await RefreshWorkingDirectoryCoreAsync(ct).ConfigureAwait(false);
+            return replies;
+        }, ct);
+
+    public static bool IsChangeDirectoryCommand(string command) => CommandVerb(command) is "CWD" or "XCWD" or "CDUP" or "XCUP";
 
     public static string CommandVerb(string command)
     {

@@ -67,7 +67,7 @@ public sealed partial class BrowserPaneViewModel : ObservableObject
 
     partial void OnFilterChanged(string value) => ApplyFilter();
 
-    [ObservableProperty] public partial ObservableCollection<FileEntryViewModel> Items { get; private set; } = [];
+    public BulkObservableCollection<FileEntryViewModel> Items { get; } = [];
     public IReadOnlyList<FileEntryViewModel> AllEntries => _all;
     /// <summary>Set by the view: reads the current selection directly from the list control.</summary>
     public Func<IReadOnlyList<FileEntryViewModel>>? SelectionSource { get; set; }
@@ -214,15 +214,15 @@ public sealed partial class BrowserPaneViewModel : ObservableObject
 
         if (isDriveList)
             foreach (var drive in _all)
-                _ = UpdateDriveStatusAsync(drive, ct);
+                _ = LoadDriveDetailsAsync(drive, ct);
     }
 
-    private static async Task UpdateDriveStatusAsync(FileEntryViewModel drive, CancellationToken ct)
+    private static async Task LoadDriveDetailsAsync(FileEntryViewModel drive, CancellationToken ct)
     {
         try
         {
-            var ready = await LocalBrowser.IsDriveReadyAsync(drive.Name).WaitAsync(ct);
-            if (!ct.IsCancellationRequested) drive.IsDriveUnavailable = !ready;
+            var details = await LocalBrowser.GetDriveDetailsAsync(drive.Name).WaitAsync(ct);
+            if (!ct.IsCancellationRequested) drive.SetDriveDetails(details);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
     }
@@ -269,14 +269,8 @@ public sealed partial class BrowserPaneViewModel : ObservableObject
     {
         var filter = Filter.Trim();
         var rule = filter.Length == 0 ? null : new Core.Rules.SkipRule { Pattern = filter.Contains('*') || filter.Contains('?') ? filter : $"*{filter}*" };
-        var sorted = _all.Where(e => rule is null || e.IsDirectory || rule.Matches(e.Name, false))
-            .OrderBy(e => e.SortGroup).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase);
-        if (Site?.IsSftp == true) Items = new ObservableCollection<FileEntryViewModel>(sorted);
-        else
-        {
-            Items.Clear();
-            foreach (var item in sorted) Items.Add(item);
-        }
+        Items.ReplaceAll(_all.Where(e => rule is null || e.IsDirectory || rule.Matches(e.Name, false))
+            .OrderBy(e => e.SortGroup).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase));
         UpdateStatus();
     }
 
@@ -387,6 +381,12 @@ public sealed partial class BrowserPaneViewModel : ObservableObject
         if (Browser is not RemoteBrowser remote) return;
         var directory = CurrentPath;
         var file = Selection.FirstOrDefault()?.Name;
+        // Without a selection %p is the current folder: never delete or rename that by accident.
+        if (file is null && command.ChangesSelectedEntry)
+        {
+            await _services.Dialogs.ShowMessageAsync(command.Name, Lang.T("Bitte zuerst einen Eintrag auswählen.", "Please select an entry first."));
+            return;
+        }
         string? parameter = null;
         if (command.AskForParameter)
         {
@@ -418,6 +418,14 @@ public sealed partial class BrowserPaneViewModel : ObservableObject
             return;
         }
         ShowLog?.Invoke();
+        // A lone change of directory is meant for the pane; every command starts in the folder it shows.
+        if (!remote.Site.IsSftp && commands.Count == 1 && FtpClient.IsChangeDirectoryCommand(commands[0]))
+        {
+            var argument = commands[0].Trim()[FtpClient.CommandVerb(commands[0]).Length..].Trim();
+            if (FtpClient.CommandVerb(commands[0]) is "CDUP" or "XCUP") await NavigateAsync(remote.GetParent(CurrentPath));
+            else if (argument.Length > 0) await NavigateAsync(remote.Combine(CurrentPath, argument));
+            return;
+        }
         try
         {
             var output = await remote.ExecuteAsync(commands, CurrentPath, CancellationToken.None);

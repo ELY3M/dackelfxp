@@ -8,12 +8,14 @@ namespace DackelFxp.App.ViewModels;
 
 public sealed partial class FileEntryViewModel(BrowserEntry entry, bool isDrive = false) : ObservableObject
 {
-    public BrowserEntry Entry { get; } = entry;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Size), nameof(SizeText), nameof(Owner))]
+    public partial BrowserEntry Entry { get; private set; } = entry;
     public string Name => Entry.Name;
     public bool IsDirectory => Entry.IsDirectory;
     public bool IsDrive { get; } = isDrive;
     public long Size => Entry.IsDirectory && !IsDrive ? -1 : Entry.Size;
-    public string SizeText => Entry.IsDirectory ? "" : Formats.Bytes(Entry.Size);
+    public string SizeText => Entry.IsDirectory && (!IsDrive || Entry.Size < 0) ? "" : Formats.Bytes(Entry.Size);
     public DateTime Modified => Entry.Modified ?? DateTime.MinValue;
     public string ModifiedText => Entry.Modified?.ToString("yyyy-MM-dd HH:mm") ?? "";
     public string Permissions => Entry.Permissions ?? "";
@@ -32,6 +34,13 @@ public sealed partial class FileEntryViewModel(BrowserEntry entry, bool isDrive 
     public string IconKey => IsDrive ? "DriveIcon" : IsDirectory || IsLink ? "FolderIcon" : "FileIcon";
 
     [ObservableProperty] public partial bool IsDriveUnavailable { get; set; }
+
+    /// <summary>Fills in used space and label once they are known; null = drive not available.</summary>
+    public void SetDriveDetails(DriveDetails? details)
+    {
+        IsDriveUnavailable = details is null;
+        if (details is not null) Entry = Entry with { Size = details.UsedBytes, Owner = details.Label };
+    }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsCompareOnly), nameof(IsCompareDifferent), nameof(IsCompareSame))]

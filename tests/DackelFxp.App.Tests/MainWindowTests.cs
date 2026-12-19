@@ -153,9 +153,13 @@ public class MainWindowTests
         Assert.All(pane.Items, entry =>
         {
             Assert.True(entry.IsDrive);
-            Assert.Empty(entry.SizeText);
-            Assert.Empty(entry.Owner);
         });
+
+        // Used space and label follow in the background.
+        var system = Assert.Single(pane.Items, entry => entry.Name == root);
+        await UiFixture.WaitUntilAsync(() => system.Size > 0);
+        Assert.NotEmpty(system.SizeText);
+        Assert.Equal(new DriveInfo(root).VolumeLabel, system.Owner);
 
         // Use a synthetic row to verify the style without requiring an unavailable device on the test machine.
         var unavailable = new FileEntryViewModel(new BrowserEntry("Test drive", true, -1, null), isDrive: true)
@@ -174,6 +178,95 @@ public class MainWindowTests
 
         await pane.OpenAsync(Assert.Single(pane.Items, entry => entry.Name == root));
         Assert.Equal(root, pane.CurrentPath);
+    }
+
+    [AvaloniaFact]
+    public async Task Sort_Order_Survives_Refresh_And_Filter()
+    {
+        await using var ui = await UiFixture.CreateAsync(server =>
+        {
+            server.Files["/incoming/c.nfo"] = new byte[50];
+            server.Files["/incoming/d.nfo"] = new byte[9];
+        });
+        var grid = ui.Pane(left: true).Grid;
+        ui.Window.UpdateLayout();
+        grid.Columns[0].Sort(System.ComponentModel.ListSortDirection.Descending);
+        string[] descending = ["d.nfo", "c.nfo", "b.nfo", "Release-GRP"];
+        Assert.Equal(descending, Shown());
+
+        await ui.Vm.Left.RefreshAsync();
+        Assert.Equal(descending, Shown());
+        ui.Vm.Left.Filter = "c";
+        Assert.Equal(["c.nfo", "Release-GRP"], Shown());
+        ui.Vm.Left.Filter = "";
+        Assert.Equal(descending, Shown());
+
+        string[] Shown()
+        {
+            Dispatcher.UIThread.RunJobs();
+            return [.. grid.CollectionView.Cast<FileEntryViewModel>().Select(e => e.Name)];
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Inserted_Command_Appears_In_The_Settings_Dialog()
+    {
+        var saved = new CustomCommand { Name = "Mine", Commands = "PWD" };
+        await using var ui = await UiFixture.CreateAsync(configure: services => services.Settings.Current.CustomCommands = [saved]);
+        var settings = new SettingsViewModel(ui.Services);
+        var window = new DackelFxp.App.Views.Dialogs.SettingsWindow { DataContext = settings };
+        window.Show();
+        var tabs = window.GetVisualDescendants().OfType<TabControl>().First();
+        TextBox? box = null;
+        for (var i = 0; i < tabs.ItemCount && box is null; i++)
+        {
+            tabs.SelectedIndex = i;
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            box = window.GetVisualDescendants().OfType<TextBox>().FirstOrDefault(t => t.Text == "PWD");
+        }
+        Assert.NotNull(box);
+        settings.SelectedFtpCommand = settings.AvailableFtpCommands.Single(entry => entry.Command == "CWD");
+        settings.AppendFtpCommandCommand.Execute(null);
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal($"PWD{Environment.NewLine}CWD %1", box.Text);
+
+        box.Text += " x"; // typing afterwards keeps the inserted command
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal($"PWD{Environment.NewLine}CWD %1 x", settings.SelectedCommand!.Commands);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task Raw_Change_Of_Directory_Keeps_Path_And_Listing_Together()
+    {
+        await using var ui = await UiFixture.CreateAsync();
+        var pane = ui.Vm.Left;
+        await pane.SendCommandsAsync(["CWD /incoming/Release-GRP", "PWD"]);
+        await pane.RefreshAsync();
+        Assert.Equal("/incoming", pane.CurrentPath);
+        Assert.Contains(pane.Items, e => e.Name == "b.nfo");
+
+        // On its own it moves the pane.
+        await pane.SendCommandsAsync(["cwd Release-GRP"]);
+        Assert.Equal("/incoming/Release-GRP", pane.CurrentPath);
+        Assert.Equal("a.rar", Assert.Single(pane.Items).Name);
+        await pane.SendCommandsAsync(["CDUP"]);
+        Assert.Equal("/incoming", pane.CurrentPath);
+    }
+
+    [AvaloniaFact]
+    public async Task Saved_Delete_Command_Needs_A_Selection()
+    {
+        await using var ui = await UiFixture.CreateAsync(server => server.Directories["/empty"] = true);
+        ui.Services.Dialogs.Owner = ui.Window;
+        var pane = ui.Vm.Left;
+        await pane.NavigateAsync("/empty");
+        var run = pane.RunCustomCommandCommand.ExecuteAsync(new CustomCommand { Name = "Remove", Commands = "RMD %p" });
+        await UiFixture.WaitUntilAsync(() => ui.Window.OwnedWindows.Count == 1);
+        ui.Window.OwnedWindows[0].Close();
+        await run;
+        Assert.True(ui.Server.Directories.ContainsKey("/empty"));
     }
 
     [AvaloniaFact]

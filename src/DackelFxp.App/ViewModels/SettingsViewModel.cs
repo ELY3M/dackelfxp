@@ -126,7 +126,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         if (saved.Commands.Length > 0 && !saved.Commands.EndsWith('\n')) saved.Commands += Environment.NewLine;
         saved.Commands += entry.Template;
         if (entry.Template.Contains("%1", StringComparison.Ordinal)) saved.AskForParameter = true;
-        OnPropertyChanged(nameof(SelectedCommand));
     }
 
     public ObservableCollection<ScheduleEntryViewModel> Schedules { get; }

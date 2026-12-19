@@ -24,14 +24,20 @@ public sealed class ScheduleEntry
 }
 
 /// <summary>A user-defined command sequence. Placeholders: %f file, %d directory, %p full path, %s site name.</summary>
-public sealed class CustomCommand
+public sealed class CustomCommand : ObservableModel
 {
-    public string Name { get; set; } = "";
+    public string Name { get; set => Set(ref field, value); } = "";
     /// <summary>One raw command per line, e.g. "SITE NUKE %p 3 bad".</summary>
-    public string Commands { get; set; } = "";
+    public string Commands { get; set => Set(ref field, value); } = "";
     /// <summary>Null = all sites.</summary>
     public Guid? SiteId { get; set; }
-    public bool AskForParameter { get; set; }
+    public bool AskForParameter { get; set => Set(ref field, value); }
+
+    /// <summary>True if a line deletes or renames the selected entry (%p or %f).</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool ChangesSelectedEntry => Commands.Split('\n').Any(line =>
+        DackelFxp.Ftp.FtpClient.CommandVerb(line.TrimEnd()) is "DELE" or "RMD" or "XRMD" or "RNFR" &&
+        (line.Contains("%p", StringComparison.Ordinal) || line.Contains("%f", StringComparison.Ordinal)));
 
     public IEnumerable<string> Expand(string? directory, string? file, string siteName, string? parameter = null)
     {

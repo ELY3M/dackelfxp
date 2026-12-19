@@ -19,6 +19,9 @@ public sealed record BrowserEntry(
     string? LinkTarget = null,
     bool IsLink = false);
 
+/// <summary>Used space and volume label of a drive.</summary>
+public sealed record DriveDetails(long UsedBytes, string Label);
+
 /// <summary>One side of the dual-pane browser: local file system or an FTP site.</summary>
 public interface IBrowser
 {
@@ -39,7 +42,7 @@ public interface IBrowser
 
 public sealed class LocalBrowser : IBrowser
 {
-    private static readonly ConcurrentDictionary<string, Lazy<Task<bool>>> DriveChecks = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, Lazy<Task<DriveDetails?>>> DriveChecks = new(StringComparer.OrdinalIgnoreCase);
 
     public string Title => "Lokal";
     public Site? Site => null;
@@ -87,15 +90,20 @@ public sealed class LocalBrowser : IBrowser
 
     public string Combine(string directory, string name) => directory.Length == 0 ? name : Path.Combine(directory, name);
 
-    /// <summary>Checks availability independently of the drive list, sharing any probe already in flight.</summary>
-    public static Task<bool> IsDriveReadyAsync(string root) => DriveChecks.GetOrAdd(root, static drive =>
-        new Lazy<Task<bool>>(() => Task.Factory.StartNew(() =>
+    /// <summary>
+    /// Reads used space and label independently of the drive list, sharing any probe already in flight; null = not available.
+    /// The drive is really accessed: Windows also reports idle network drives as disconnected, although they reconnect on access.
+    /// An offline server only blocks the background thread.
+    /// </summary>
+    public static Task<DriveDetails?> GetDriveDetailsAsync(string root) => DriveChecks.GetOrAdd(root, static drive =>
+        new Lazy<Task<DriveDetails?>>(() => Task.Factory.StartNew<DriveDetails?>(() =>
         {
             try
             {
-                return (!OperatingSystem.IsWindows() || !WindowsDriveMapping.IsDisconnected(drive)) && new DriveInfo(drive).IsReady;
+                var info = new DriveInfo(drive);
+                return info.IsReady ? new DriveDetails(info.TotalSize - info.TotalFreeSpace, info.VolumeLabel) : null;
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
             finally { DriveChecks.TryRemove(drive, out _); }
         }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default))).Value;
 
