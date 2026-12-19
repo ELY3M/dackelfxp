@@ -256,6 +256,23 @@ public class MainWindowTests
     }
 
     [AvaloniaFact]
+    public async Task Commands_That_Change_The_Folder_Refresh_The_Pane()
+    {
+        await using var ui = await UiFixture.CreateAsync(server => server.Directories["/incoming/empty"] = true);
+        var pane = ui.Vm.Left;
+        SelectRows(ui, left: true, "empty");
+        await pane.RunCustomCommandCommand.ExecuteAsync(new CustomCommand { Name = "Remove", Commands = "RMD %p" });
+        Assert.False(ui.Server.Directories.ContainsKey("/incoming/empty"));
+        Assert.DoesNotContain(pane.Items, e => e.Name == "empty");
+
+        await pane.SendCommandsAsync(["mkd /incoming/fresh"]);
+        Assert.Contains(pane.Items, e => e.Name == "fresh");
+        Assert.True(FtpCommandReference.MayChangeFolder("site chmod 644 a"));
+        Assert.False(FtpCommandReference.MayChangeFolder("SITE WHO"));
+        Assert.False(FtpCommandReference.MayChangeFolder("SITE"));
+    }
+
+    [AvaloniaFact]
     public async Task Saved_Delete_Command_Needs_A_Selection()
     {
         await using var ui = await UiFixture.CreateAsync(server => server.Directories["/empty"] = true);

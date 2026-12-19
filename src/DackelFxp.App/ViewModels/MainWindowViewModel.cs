@@ -389,10 +389,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 if (await _services.Dialogs.ConfirmAsync(entry.Command,
                         Lang.T($"'{target}' auf {pane.Title} löschen?", $"Delete '{target}' on {pane.Title}?")) &&
                     ReferenceEquals(browser, pane.Browser))
-                {
                     await pane.SendCommandsAsync([$"{entry.Command} {target}"]);
-                    if (ReferenceEquals(browser, pane.Browser) && pane.CurrentPath == directory) await pane.RefreshAsync();
-                }
                 return;
         }
 

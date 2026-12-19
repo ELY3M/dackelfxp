@@ -426,9 +426,10 @@ public sealed partial class BrowserPaneViewModel : ObservableObject
             else if (argument.Length > 0) await NavigateAsync(remote.Combine(CurrentPath, argument));
             return;
         }
+        var directory = CurrentPath;
         try
         {
-            var output = await remote.ExecuteAsync(commands, CurrentPath, CancellationToken.None);
+            var output = await remote.ExecuteAsync(commands, directory, CancellationToken.None);
             if (commands.Any(FtpClient.IsListingCommand))
                 _services.Dialogs.ShowText(Lang.T("Listenausgabe", "Listing output"), string.Join(Environment.NewLine, output));
         }
@@ -436,6 +437,9 @@ public sealed partial class BrowserPaneViewModel : ObservableObject
         {
             _services.Log.AddError(Title, ex.Message);
         }
+        // Also after an error: earlier commands of the sequence may have worked.
+        if (commands.Any(FtpCommandReference.MayChangeFolder) && ReferenceEquals(Browser, remote) && CurrentPath == directory)
+            await RefreshAsync();
     }
 
     [RelayCommand]

@@ -44,6 +44,14 @@ public static class FtpCommandReference
         [.. Entries.Where(entry => entry.Command is not ("RNFR" or "RNTO")),
             new("RNFR / RNTO", "", "Auswahl umbenennen", "Rename the selected entry")];
 
+    /// <summary>True if the folder on display may look different afterwards. Unknown SITE commands count as well.</summary>
+    public static bool MayChangeFolder(string command) => FtpClient.CommandVerb(command) switch
+    {
+        "DELE" or "RMD" or "XRMD" or "MKD" or "XMKD" or "RNTO" or "MFMT" => true,
+        "SITE" => FtpClient.CommandVerb(command.Trim()[4..]) is not ("" or "HELP" or "WHO" or "QUOTA"),
+        _ => false,
+    };
+
     public static bool IsSftpListing(string command) =>
         command.Trim().Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries) is [var verb, .. var options] &&
         verb.Equals("LIST", StringComparison.OrdinalIgnoreCase) &&
