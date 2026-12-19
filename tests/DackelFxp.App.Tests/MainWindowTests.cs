@@ -59,6 +59,7 @@ public sealed class UiFixture : IAsyncDisposable
         App.Services = services;
         App.ApplyLanguage();
         services.Settings.Current.LastLocalPath = Path.Combine(root, "local");
+        services.Settings.Current.CheckForUpdates = false; // no network access in tests
         configure?.Invoke(services);
         App.ApplyFont(services.Settings.Current.FontFamily, services.Settings.Current.ListFontSize);
 

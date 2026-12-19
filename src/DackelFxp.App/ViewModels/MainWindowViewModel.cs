@@ -32,6 +32,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Log = new LogViewModel(services);
         Statistics = new StatisticsViewModel(services);
         CommandBar = new CommandBarViewModel(services, Left, Right);
+        // Posted: the request comes from a dialog that is still closing. Closing the main window from within
+        // leaves the application running without a window.
+        Updates = new UpdateViewModel(services) { RestartRequested = () => Dispatcher.UIThread.Post(() => CloseRequested?.Invoke()) };
 
         Lang.Changed += () => Dispatcher.UIThread.Post(OnLanguageChanged);
 
@@ -52,6 +55,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public LogViewModel Log { get; }
     public StatisticsViewModel Statistics { get; }
     public CommandBarViewModel CommandBar { get; }
+    public UpdateViewModel Updates { get; }
 
     /// <summary>0 = queue, 1 = log.</summary>
     [ObservableProperty] public partial int BottomTabIndex { get; set; }
@@ -97,6 +101,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
         _services.Scheduler.Start();
         _services.Log.AddInfo("DackelFXP", Lang.T($"Bereit. Konfiguration: {_services.Paths.Root}", $"Ready. Configuration: {_services.Paths.Root}"));
+
+        _ = Updates.CheckOnStartupAsync();
 
         // --left / --right <site name>: connect at startup.
         foreach (var (option, pane) in new[] { ("left", Left), ("right", Right) })
@@ -318,6 +324,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Queue.RefreshTexts();
         Log.RefreshTexts();
         Statistics.RefreshTexts();
+        Updates.RefreshTexts();
     }
 
     [RelayCommand]

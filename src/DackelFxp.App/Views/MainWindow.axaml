@@ -68,6 +68,8 @@
         </MenuItem>
         <MenuItem Header="{DynamicResource Menu_Statistics}" Command="{Binding OpenStatisticsCommand}" />
         <MenuItem Header="{DynamicResource Menu_Help}">
+          <MenuItem Header="{DynamicResource Menu_CheckUpdates}" Command="{Binding Updates.CheckCommand}" />
+          <Separator />
           <MenuItem Header="{DynamicResource Menu_About}" Command="{Binding AboutCommand}" />
         </MenuItem>
       </Menu>
@@ -76,6 +78,8 @@
     <Border DockPanel.Dock="Bottom" Classes="line-top" Padding="6,3" Background="{DynamicResource AreaHeaderBrush}">
       <DockPanel>
         <TextBlock DockPanel.Dock="Right" Text="{Binding Queue.TotalSpeed}" FontWeight="SemiBold" />
+        <Button DockPanel.Dock="Right" x:Name="UpdateNotice" Content="{Binding Updates.Notice}" Command="{Binding Updates.ShowCommand}"
+                IsVisible="{Binding Updates.HasNotice}" Padding="8,0" Margin="0,0,12,0" />
         <TextBlock Text="{Binding Queue.Summary}" Classes="muted" />
       </DockPanel>
     </Border>

@@ -10,10 +10,14 @@ using DackelFxp.Core.Connections;
 using DackelFxp.Core.Queue;
 using DackelFxp.Core.Rules;
 using DackelFxp.Core.Sites;
+using DackelFxp.Core.Updates;
 using DackelFxp.Ftp;
 using DackelFxp.Sftp;
 
 namespace DackelFxp.App.Services;
+
+/// <summary>Later is the default, i.e. also the result of closing the dialog.</summary>
+public enum UpdateChoice { Later, Update, Skip }
 
 /// <summary>Small modal dialogs built in code, plus file pickers. Must be called on the UI thread.</summary>
 public sealed class DialogService
@@ -87,6 +91,22 @@ public sealed class DialogService
         var ok = await ShowAsync(Lang.T("Übertragung über diesen Rechner", "Transfer through this computer"), text,
             [(Lang.T("Übertragen", "Transfer"), true), (Lang.T("Abbrechen", "Cancel"), false)], dontShow);
         return (ok, ok && dontShow.IsChecked == true);
+    }
+
+    public Task<UpdateChoice> AskUpdateAsync(UpdateInfo update, Version current, bool canInstall)
+    {
+        var notes = new TextBox
+        {
+            Text = update.Notes.ReplaceLineEndings(), IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
+            Width = 600, MaxHeight = 320, IsVisible = update.Notes.Length > 0,
+        };
+        return ShowAsync(Lang.T("Update verfügbar", "Update available"),
+            Lang.T($"DackelFXP {update.Version} ist verfügbar (installiert: {current}).", $"DackelFXP {update.Version} is available (installed: {current})."),
+        [
+            (canInstall ? Lang.T("Aktualisieren", "Update") : Lang.T("Download-Seite öffnen", "Open download page"), UpdateChoice.Update),
+            (Lang.T("Version überspringen", "Skip this version"), UpdateChoice.Skip),
+            (Lang.T("Später", "Later"), UpdateChoice.Later),
+        ], notes);
     }
 
     private static string FormatFingerprint(string hex) =>

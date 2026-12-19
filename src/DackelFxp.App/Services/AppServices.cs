@@ -5,6 +5,7 @@ using DackelFxp.Core.Settings;
 using DackelFxp.Core.Sites;
 using DackelFxp.Core.Stats;
 using DackelFxp.Core.Tools;
+using DackelFxp.Core.Updates;
 using DackelFxp.Ftp;
 
 namespace DackelFxp.App.Services;
@@ -43,6 +44,7 @@ public sealed class AppServices
     public TransferEngine Engine { get; }
     public Scheduler Scheduler { get; }
     public LogStore Log { get; }
+    public UpdateService Updates { get; set; } = new();
     public IdentServer? Ident { get; private set; }
     /// <summary>Transfer statistics; null if the database could not be opened.</summary>
     public StatsStore? Stats { get; }
@@ -106,6 +108,9 @@ public sealed class AppServices
 
     /// <summary>Set before closing the main window: on exit the configuration moves there and the program restarts.</summary>
     public (ConfigLocationKind Kind, string? CustomRoot)? PendingLocation { get; set; }
+
+    /// <summary>Set once an update is downloaded: it is installed after the main window has closed.</summary>
+    public PendingUpdate? PendingUpdate { get; set; }
 
     private void ApplyLocationAndRestart(ConfigLocationKind kind, string? customRoot)
     {

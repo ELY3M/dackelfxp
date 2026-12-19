@@ -55,6 +55,7 @@
               <CheckBox Content="{DynamicResource Set_VerifySfv}" IsChecked="{Binding Settings.VerifySfvAfterDownload}" />
               <CheckBox Content="{DynamicResource Set_SortLinks}" IsChecked="{Binding Settings.SortLinksOnTop}" />
               <CheckBox Content="{DynamicResource Queue_AutoRemove}" IsChecked="{Binding Settings.RemoveFinishedItems}" />
+              <CheckBox Content="{DynamicResource Set_CheckUpdates}" IsChecked="{Binding Settings.CheckForUpdates}" />
             </StackPanel>
                       <TextBlock Grid.Row="7" Text="{DynamicResource Set_Font}" />
             <ComboBox Grid.Row="7" Grid.Column="1" ItemsSource="{x:Static vm:SettingsViewModel.FontNames}" SelectedItem="{Binding Settings.FontFamily}"

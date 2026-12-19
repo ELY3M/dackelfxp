@@ -25,6 +25,8 @@ internal static class Program
             System.Diagnostics.Trace.AutoFlush = true;
         }
         BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+        // Last step: nothing may be loaded from the program file any more once it has been replaced.
+        App.Services?.PendingUpdate?.Install();
     }
 
     public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>()

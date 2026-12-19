@@ -103,6 +103,11 @@ public sealed class AppSettings
     public List<ListColumn> RightColumns { get; set; } = [];
     /// <summary>"de" or "en"; empty = German.</summary>
     public string Language { get; set; } = "";
+    /// <summary>Look for a new version on startup, at most once a day.</summary>
+    public bool CheckForUpdates { get; set; } = true;
+    public DateTimeOffset? LastUpdateCheck { get; set; }
+    /// <summary>Version the user does not want to be reminded of, e.g. "1.4.0".</summary>
+    public string SkippedUpdate { get; set; } = "";
     public string LastLocalPath { get; set; } = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     public double WindowWidth { get; set; } = 1400;
     public double WindowHeight { get; set; } = 900;

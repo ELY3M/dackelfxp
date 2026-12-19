@@ -16,5 +16,6 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\DackelFxp.App\DackelFxp.App.csproj" />
     <Compile Include="..\DackelFxp.Ftp.Tests\FakeFtpServer.cs" Link="FakeFtpServer.cs" />
+    <Compile Include="..\DackelFxp.Core.Tests\FakeReleases.cs" Link="FakeReleases.cs" />
   </ItemGroup>
 </Project>
