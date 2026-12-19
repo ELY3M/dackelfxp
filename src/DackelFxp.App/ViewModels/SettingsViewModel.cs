@@ -87,7 +87,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     public static RuleTarget[] RuleTargets { get; } = Enum.GetValues<RuleTarget>();
     public static RuleAction[] RuleActions { get; } = Enum.GetValues<RuleAction>();
     public static ScheduleAction[] ScheduleActions { get; } = Enum.GetValues<ScheduleAction>();
-    public static string[] Themes { get; } = ["Dark", "Light", "System"];
+    public static string[] Themes { get; } = ["Dark", "Light", "System", "DarkContrast", "LightContrast"];
     public static string[] Languages { get; } = ["de", "en"];
 
     /// <summary>Installed font families for the font selection.</summary>

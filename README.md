@@ -29,7 +29,7 @@ Modeled after FlashFXP: two browser panes, site manager, transfer queue and site
 - **Command line** below the log: raw and custom commands to the site of the left or right pane; replies appear in the log (history with ↑/↓, completion with Tab). The *Commands* menu offers common FTP commands and the saved ones; `LIST`, `NLST` and `MLSD` open their output in a window
 - **Security:** passwords encrypted with AES-GCM, optionally protected by a master password (PBKDF2); file names from a server listing are validated before anything is written locally, so a malicious server cannot place files outside the target folder
 - **Updates:** looks for a new version on startup (at most once a day, can be switched off under *Settings → General*) or via *Help → Check for updates*. On Windows DackelFXP replaces its own `.exe` after comparing the SHA-256 checksum, on Linux and macOS it opens the download page. The check asks the GitHub API and sends no data about you or your sites
-- **UI:** drag & drop between panes and from the system file manager, bookmarks, filter, colored protocol log per connection, dark/light theme, configurable font (default Consolas) and list font size, optional "sort all links on top", German/English (switchable live under *Tools → Language*)
+- **UI:** drag & drop between panes and from the system file manager, bookmarks, filter, colored protocol log per connection, dark/light theme, each also in a high-contrast variant, configurable font (default Consolas) and list font size, optional "sort all links on top", German/English (switchable live under *Tools → Language*)
 
 ## Keyboard shortcuts
 

@@ -1073,6 +1073,51 @@ public class MainWindowTests
         return window;
     }
 
+    [AvaloniaTheory]
+    [InlineData("DarkContrast", "#000000", "#FFFFFF")]
+    [InlineData("Dark", "#1B1B1B", "#C0DEFF")]
+    [InlineData("LightContrast", "#FFFFFF", "#000000")]
+    [InlineData("Light", "#F8F8F8", "#00537D")]
+    public async Task Themes_Can_Be_Switched_Live(string theme, string background, string selectedText)
+    {
+        await using var ui = await UiFixture.CreateAsync();
+        try
+        {
+            foreach (var other in SettingsViewModel.Themes) App.ApplyTheme(other);
+            App.ApplyTheme(theme);
+            var grid = ui.Pane(left: true).Grid;
+            grid.SelectedItem = ui.Vm.Left.Items.First(i => i.Name == "b.nfo");
+            Dispatcher.UIThread.RunJobs();
+            ui.Window.UpdateLayout();
+
+            Assert.Equal(Color.Parse(background), Assert.IsAssignableFrom<ISolidColorBrush>(ui.Window.Background).Color);
+            var name = grid.GetVisualDescendants().OfType<TextBlock>().First(t => t.Text == "b.nfo");
+            Assert.Equal(Color.Parse(selectedText), Assert.IsAssignableFrom<ISolidColorBrush>(name.Foreground).Color);
+            var header = ui.Pane(left: true).GetVisualDescendants().OfType<Border>().First(b => b.Classes.Contains("pane-header"));
+            Assert.NotNull(header.Background); // a brush missing in one theme would leave it empty
+        }
+        finally
+        {
+            App.ApplyTheme("Dark");
+        }
+    }
+
+    [AvaloniaFact]
+    public void System_Theme_Uses_The_Default_Themes()
+    {
+        var app = Avalonia.Application.Current!;
+        try
+        {
+            App.ApplyTheme("System");
+            var light = app.PlatformSettings!.GetColorValues().ThemeVariant == Avalonia.Platform.PlatformThemeVariant.Light;
+            Assert.Equal(light ? SoftTheme.Light : SoftTheme.Dark, app.RequestedThemeVariant);
+        }
+        finally
+        {
+            App.ApplyTheme("Dark");
+        }
+    }
+
     [AvaloniaFact]
     public async Task Statistics_Window_Shows_Recorded_Transfers()
     {

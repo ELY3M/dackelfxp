@@ -63,6 +63,8 @@ public sealed class EnumText : IValueConverter
         ScheduleAction.StopQueue => Lang.T("Queue stoppen", "Stop queue"),
         "Dark" => Lang.T("Dunkel", "Dark"),
         "Light" => Lang.T("Hell", "Light"),
+        "DarkContrast" => Lang.T("Dunkel (Kontrast)", "Dark (contrast)"),
+        "LightContrast" => Lang.T("Hell (Kontrast)", "Light (contrast)"),
         "System" => "System",
         "de" => "Deutsch",
         "en" => "English",

@@ -9,6 +9,11 @@
           <SolidColorBrush x:Key="AreaLineBrush" Color="#3C3C3C" />
           <SolidColorBrush x:Key="ProblemBrush" Color="#FF8A80" />
           <SolidColorBrush x:Key="AreaHeaderBrush" Color="#1E1E1E" />
+          <SolidColorBrush x:Key="PaneHeaderBrush" Color="#1E1E1E" />
+          <SolidColorBrush x:Key="ActivePaneHeaderBrush" Color="{DynamicResource SystemAccentColor}" Opacity="0.6" />
+          <SolidColorBrush x:Key="AlternateRowBrush" Color="Transparent" />
+          <SolidColorBrush x:Key="SelectedRowTextBrush" Color="White" />
+          <SolidColorBrush x:Key="LogTextBrush" Color="Silver" />
           <SolidColorBrush x:Key="StatsDownloadBrush" Color="#3987E5" />
           <SolidColorBrush x:Key="StatsUploadBrush" Color="#D95926" />
           <SolidColorBrush x:Key="StatsFxpBrush" Color="#199E70" />
@@ -18,6 +23,11 @@
           <SolidColorBrush x:Key="AreaLineBrush" Color="#D0D0D0" />
           <SolidColorBrush x:Key="ProblemBrush" Color="#B3261E" />
           <SolidColorBrush x:Key="AreaHeaderBrush" Color="#F3F3F3" />
+          <SolidColorBrush x:Key="PaneHeaderBrush" Color="#F3F3F3" />
+          <SolidColorBrush x:Key="ActivePaneHeaderBrush" Color="{DynamicResource SystemAccentColor}" Opacity="0.4" />
+          <SolidColorBrush x:Key="AlternateRowBrush" Color="Transparent" />
+          <SolidColorBrush x:Key="SelectedRowTextBrush" Color="Black" />
+          <SolidColorBrush x:Key="LogTextBrush" Color="Silver" />
           <SolidColorBrush x:Key="StatsDownloadBrush" Color="#2A78D6" />
           <SolidColorBrush x:Key="StatsUploadBrush" Color="#EB6834" />
           <SolidColorBrush x:Key="StatsFxpBrush" Color="#1BAF7A" />
@@ -134,9 +144,17 @@
   </Style>
   <Style Selector="Border.pane-header">
     <Setter Property="Padding" Value="4" />
-    <Setter Property="Background" Value="{DynamicResource AreaHeaderBrush}" />
+    <Setter Property="Background" Value="{DynamicResource PaneHeaderBrush}" />
   </Style>
   <Style Selector="Border.pane-header.active">
-    <Setter Property="Background" Value="{DynamicResource SystemControlHighlightListAccentLowBrush}" />
+    <Setter Property="Background" Value="{DynamicResource ActivePaneHeaderBrush}" />
+  </Style>
+
+  <!-- Striped lists; only the soft themes (Services/SoftTheme.cs) use a visible color. -->
+  <Style Selector="DataGridRow:nth-child(2n+1)">
+    <Setter Property="Background" Value="{DynamicResource AlternateRowBrush}" />
+  </Style>
+  <Style Selector="DataGridRow:selected DataGridCell">
+    <Setter Property="Foreground" Value="{DynamicResource SelectedRowTextBrush}" />
   </Style>
 </Styles>

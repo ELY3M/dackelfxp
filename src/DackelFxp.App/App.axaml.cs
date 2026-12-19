@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
+using Avalonia.Platform;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using DackelFxp.App.Services;
@@ -16,7 +17,20 @@ public partial class App : Application
 {
     public static AppServices Services { get; internal set; } = null!;
 
-    public override void Initialize() => AvaloniaXamlLoader.Load(this);
+    public override void Initialize()
+    {
+        AvaloniaXamlLoader.Load(this);
+        SoftTheme.Register(this);
+        // ThemeVariant.Default would select the plain Fluent themes, so the system setting is followed here.
+        if (PlatformSettings is { } platform)
+            platform.ColorValuesChanged += (_, colors) =>
+            {
+                if (_followSystemTheme) RequestedThemeVariant = SystemTheme(colors);
+            };
+    }
+
+    private static ThemeVariant SystemTheme(PlatformColorValues? colors) =>
+        colors?.ThemeVariant == PlatformThemeVariant.Light ? SoftTheme.Light : SoftTheme.Dark;
 
     public override void OnFrameworkInitializationCompleted()
     {
@@ -72,14 +86,23 @@ public partial class App : Application
         _texts = texts;
     }
 
+    private static bool _followSystemTheme;
+
+    /// <summary>
+    /// "Dark" and "Light" are the soft themes (same names and colors as in the Rust version),
+    /// "DarkContrast" and "LightContrast" the plain Fluent themes. Everything else follows the system.
+    /// </summary>
     public static void ApplyTheme(string theme)
     {
         if (Current is null) return;
+        _followSystemTheme = theme is not ("Dark" or "Light" or "DarkContrast" or "LightContrast");
         Current.RequestedThemeVariant = theme switch
         {
-            "Light" => ThemeVariant.Light,
-            "Dark" => ThemeVariant.Dark,
-            _ => ThemeVariant.Default,
+            "Light" => SoftTheme.Light,
+            "Dark" => SoftTheme.Dark,
+            "LightContrast" => ThemeVariant.Light,
+            "DarkContrast" => ThemeVariant.Dark,
+            _ => SystemTheme(Current.PlatformSettings?.GetColorValues()),
         };
     }
 }

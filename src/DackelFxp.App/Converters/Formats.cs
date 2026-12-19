@@ -48,12 +48,16 @@ public static class Formats
         _ => Brushes.Gray,
     });
 
-    public static readonly IValueConverter LogBrushConverter = new FuncValueConverter<FtpLogKind, IBrush>(k => k switch
+    public static readonly IValueConverter LogBrushConverter = new FuncValueConverter<FtpLogKind, IBrush?>(k => k switch
     {
         FtpLogKind.Command => Brushes.SkyBlue,
         FtpLogKind.Error => Brushes.IndianRed,
         FtpLogKind.Tls => Brushes.MediumSeaGreen,
         FtpLogKind.Info => Brushes.Goldenrod,
-        _ => Brushes.Silver,
+        _ => null,
     });
+
+    /// <summary>False for lines in the normal log text color of the theme (server replies).</summary>
+    public static readonly IValueConverter HasLogColorConverter = new FuncValueConverter<FtpLogKind, bool>(
+        k => k is FtpLogKind.Command or FtpLogKind.Error or FtpLogKind.Tls or FtpLogKind.Info);
 }
