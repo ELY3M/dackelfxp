@@ -182,7 +182,9 @@ public sealed partial class SettingsViewModel : ObservableObject
 
         if (!await TrySaveAsync()) return;
         _services.PendingLocation = (kind, customRoot);
-        _services.Dialogs.Owner?.Close();
+        // Posted: the confirmation dialog is still closing. Closing the main window from within leaves the
+        // process running without a window.
+        Avalonia.Threading.Dispatcher.UIThread.Post(() => _services.Dialogs.Owner?.Close());
     }
 
     [RelayCommand]
