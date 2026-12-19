@@ -154,10 +154,18 @@ public sealed class SiteStore
         {
             try { site.Password = _protector!.Unprotect(site.ProtectedPassword); }
             catch (Exception ex) when (ex is CryptographicException or FormatException) { site.Password = ""; }
-            try { site.KeyPassphrase = site.ProtectedKeyPassphrase.Length == 0 ? "" : _protector!.Unprotect(site.ProtectedKeyPassphrase); }
-            catch (Exception ex) when (ex is CryptographicException or FormatException) { site.KeyPassphrase = ""; }
+            site.KeyPassphrase = UnprotectOptional(site.ProtectedKeyPassphrase);
+            site.ClientCertificatePassphrase = UnprotectOptional(site.ProtectedClientCertificatePassphrase);
         }
     }
+
+    private string UnprotectOptional(string value)
+    {
+        try { return value.Length == 0 ? "" : _protector!.Unprotect(value); }
+        catch (Exception ex) when (ex is CryptographicException or FormatException) { return ""; }
+    }
+
+    private string ProtectOptional(string value) => value.Length == 0 ? "" : _protector!.Protect(value);
 
     private void SaveCore()
     {
@@ -165,7 +173,8 @@ public sealed class SiteStore
         foreach (var site in _file.Sites)
         {
             site.ProtectedPassword = _protector.Protect(site.Password);
-            site.ProtectedKeyPassphrase = site.KeyPassphrase.Length == 0 ? "" : _protector.Protect(site.KeyPassphrase);
+            site.ProtectedKeyPassphrase = ProtectOptional(site.KeyPassphrase);
+            site.ProtectedClientCertificatePassphrase = ProtectOptional(site.ClientCertificatePassphrase);
         }
         var persisted = new SitesFile
         {

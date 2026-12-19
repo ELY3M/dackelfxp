@@ -10,15 +10,28 @@ services:
   sftp:
     build: ./openssh
     init: true
+  # Requires a client certificate; a fresh one is created on every start and shared with the tests.
+  ftp-cert:
+    build: ./vsftpd
+    init: true
+    volumes:
+      - certs:/certs
+    command: >
+      bash -c "openssl req -x509 -nodes -newkey rsa:2048 -days 2 -subj /CN=client -keyout /tmp/key.pem -out /tmp/cert.pem &&
+               cat /tmp/cert.pem /tmp/key.pem > /certs/client.pem && chmod 644 /certs/client.pem &&
+               exec /usr/sbin/vsftpd -orequire_cert=YES -ovalidate_cert=YES -oca_certs_file=/tmp/cert.pem /etc/vsftpd.conf"
   tests:
     image: mcr.microsoft.com/dotnet/sdk:10.0-noble
-    depends_on: [ftp-a, ftp-b, sftp]
+    depends_on: [ftp-a, ftp-b, sftp, ftp-cert]
     working_dir: /src
     volumes:
       - ../../..:/repo:ro
+      - certs:/certs:ro
     environment:
       DACKELFXP_IT_A: ftp-a
       DACKELFXP_IT_B: ftp-b
+      DACKELFXP_IT_CERT_HOST: ftp-cert
+      DACKELFXP_IT_CERT_FILE: /certs/client.pem
       DACKELFXP_IT_SFTP: sftp
       DACKELFXP_IT_SFTP_USER: dackel
       DACKELFXP_IT_SFTP_PASSWORD: dackel
@@ -32,3 +45,5 @@ services:
                dotnet test --project tests/DackelFxp.Core.Tests &&
                dotnet test --project tests/DackelFxp.IntegrationTests &&
                dotnet build src/DackelFxp.App -c Release"
+volumes:
+  certs:

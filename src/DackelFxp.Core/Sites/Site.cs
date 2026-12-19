@@ -47,6 +47,11 @@ public sealed class Site
     public bool ClearControlChannel { get; set; }
     /// <summary>SHA-256 fingerprint of a certificate the user accepted permanently.</summary>
     public string? TrustedCertificate { get; set; }
+    /// <summary>FTPS: client certificate with private key (.pfx/.p12 or PEM). Empty = none.</summary>
+    public string ClientCertificatePath { get; set; } = "";
+    /// <summary>Encrypted like the password; plain text only in memory.</summary>
+    public string ProtectedClientCertificatePassphrase { get; set; } = "";
+    [JsonIgnore] public string ClientCertificatePassphrase { get; set; } = "";
 
     public FtpDataMode DataMode { get; set; } = FtpDataMode.Passive;
     public bool PassiveUseControlHost { get; set; } = true;
@@ -86,6 +91,7 @@ public sealed class Site
         var copy = System.Text.Json.JsonSerializer.Deserialize<Site>(json, Infrastructure.Json.Options)!;
         copy.Password = Password;
         copy.KeyPassphrase = KeyPassphrase;
+        copy.ClientCertificatePassphrase = ClientCertificatePassphrase;
         copy.IsTemporary = IsTemporary;
         return copy;
     }

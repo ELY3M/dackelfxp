@@ -66,6 +66,33 @@ public class VsftpdTests
         await client.DeleteFileAsync(path, Ct);
     }
 
+    /// <summary>The server only accepts logins with a client certificate and also requires session reuse.</summary>
+    [Fact]
+    public async Task Client_Certificate_Login_And_Transfer()
+    {
+        var host = Environment.GetEnvironmentVariable("DACKELFXP_IT_CERT_HOST");
+        var certificate = Environment.GetEnvironmentVariable("DACKELFXP_IT_CERT_FILE");
+        Assert.SkipWhen(host is null || certificate is null, "DACKELFXP_IT_CERT_HOST/FILE not set (needs docker compose)");
+        FtpClient Create(string path) => new(new FtpOptions
+        {
+            Host = host!, User = "dackel", Password = "dackel", TlsMode = FtpTlsMode.Explicit,
+            ClientCertificatePath = path, CertificateValidator = (_, _, _) => true,
+        });
+
+        await using (var without = Create(""))
+            await Assert.ThrowsAnyAsync<DackelFxp.Ftp.Protocol.FtpException>(() => without.ConnectAsync(Ct));
+
+        await using var client = Create(certificate!);
+        await client.ConnectAsync(Ct);
+        var payload = RandomPayload(1_000_000);
+        var path = Unique("cert");
+        await client.UploadAsync(new MemoryStream(payload), path, ct: Ct);
+        Assert.Contains(await client.ListAsync("/", Ct), i => "/" + i.Name == path);
+        var copy = new MemoryStream();
+        await client.DownloadAsync(path, copy, ct: Ct);
+        Assert.Equal(payload, copy.ToArray());
+    }
+
     [Fact]
     public async Task Plain_Fxp_Between_Two_Servers()
     {

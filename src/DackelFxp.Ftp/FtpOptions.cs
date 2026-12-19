@@ -29,6 +29,9 @@ public sealed class FtpOptions
     /// <summary>Clear the control channel (CCC) after login.</summary>
     public bool ClearControlChannel { get; init; }
     public FtpCertificateValidator? CertificateValidator { get; init; }
+    /// <summary>Client certificate with private key (.pfx/.p12 or PEM), sent if the server asks for one. Empty = none.</summary>
+    public string ClientCertificatePath { get; init; } = "";
+    public string ClientCertificatePassphrase { get; init; } = "";
     /// <summary>None = OS default (TLS 1.2/1.3). With TLS 1.3 the client falls back to 1.2 automatically
     /// if the server needs session reuse on data connections (vsftpd require_ssl_reuse with OpenSSL).</summary>
     public SslProtocols TlsProtocols { get; init; } = SslProtocols.None;

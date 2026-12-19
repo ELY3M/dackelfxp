@@ -343,6 +343,31 @@ public sealed class EngineTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Site_Store_Encrypts_Client_Certificate_Passphrase()
+    {
+        _sites.AddOrUpdate(new Site { Name = "cert", Host = "h", ClientCertificatePath = "/keys/client.pfx", ClientCertificatePassphrase = "certsecret" });
+        Assert.DoesNotContain("certsecret", await File.ReadAllTextAsync(_paths.SitesFile, Ct));
+
+        var reloaded = new SiteStore(_paths);
+        reloaded.Load();
+        var site = reloaded.Sites.Single(s => s.Name == "cert");
+        Assert.Equal(("/keys/client.pfx", "certsecret"), (site.ClientCertificatePath, site.ClientCertificatePassphrase));
+        Assert.Equal("certsecret", site.Clone().ClientCertificatePassphrase);
+    }
+
+    [Fact]
+    public async Task Unusable_Client_Certificate_Fails_Permanently_Without_Retries()
+    {
+        var site = new Site { Name = "cert", Host = "127.0.0.1", Port = 1, ClientCertificatePath = Path.Combine(_root, "missing.pfx"), RetryCount = 3, RetryDelaySeconds = 0 };
+        _sites.AddOrUpdate(site);
+        _queue.Add([new QueueItem { Kind = TransferKind.Download, Source = Remote(site, "/x"), Target = Local(Path.Combine(_root, "x")) }]);
+        await RunQueueAsync();
+
+        var item = Assert.Single(_queue.Snapshot());
+        Assert.Equal((QueueStatus.Failed, 1), (item.Status, item.Attempts));
+    }
+
+    [Fact]
     public void Queue_Save_Load_And_Move()
     {
         var items = Enumerable.Range(0, 3).Select(i => new QueueItem

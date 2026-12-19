@@ -259,12 +259,21 @@ public class MainWindowTests
         var keyFile = window.FindControl<TextBox>("KeyFileBox")!;
         Assert.Equal(21, (int)port.Value!);
         Assert.False(keyFile.IsEffectivelyVisible);
+        var clientCert = window.FindControl<TextBox>("ClientCertBox")!;
+        Assert.True(clientCert.IsEffectivelyVisible);
+        clientCert.Text = "client.pfx";
+        Assert.Equal("client.pfx", vm.EditSite!.ClientCertificatePath);
+#pragma warning disable CS0618 // Bitmap.Save(string): simple PNG output is enough here
+        if (Environment.GetEnvironmentVariable("DACKELFXP_SHOTS") is { } shots)
+            window.CaptureRenderedFrame()?.Save(Path.Combine(shots, "site-manager-ftp.png"));
+#pragma warning restore CS0618
 
         vm.Protocol = SiteProtocol.Sftp;
         Dispatcher.UIThread.RunJobs();
         Assert.Equal(22, vm.EditSite!.Port);
         Assert.Equal(22, (int)port.Value!);
         Assert.True(keyFile.IsEffectivelyVisible);
+        Assert.False(clientCert.IsEffectivelyVisible);
 #pragma warning disable CS0618 // Bitmap.Save(string): simple PNG output is enough here
         if (Environment.GetEnvironmentVariable("DACKELFXP_SHOTS") is { } folder)
             window.CaptureRenderedFrame()?.Save(Path.Combine(folder, "site-manager-sftp.png"));
@@ -277,6 +286,76 @@ public class MainWindowTests
         window.Close();
 
         static IEnumerable<SiteTreeNode> Flatten(SiteTreeNode node) => node.Children.SelectMany(Flatten).Prepend(node);
+    }
+
+    [AvaloniaFact]
+    public async Task Client_Certificate_Is_Checked_In_The_Site_Manager()
+    {
+        await using var ui = await UiFixture.CreateAsync();
+        using var key = System.Security.Cryptography.RSA.Create(2048);
+        var request = new System.Security.Cryptography.X509Certificates.CertificateRequest("CN=ui-client", key,
+            System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.RSASignaturePadding.Pkcs1);
+        using var certificate = request.CreateSelfSigned(DateTimeOffset.Now.AddDays(-1), DateTimeOffset.Now.AddDays(1));
+        var locked = Path.Combine(ui.Root, "locked.pfx");
+        var open = Path.Combine(ui.Root, "open.pfx");
+        File.WriteAllBytes(locked, certificate.Export(System.Security.Cryptography.X509Certificates.X509ContentType.Pkcs12, "right"));
+        File.WriteAllBytes(open, certificate.Export(System.Security.Cryptography.X509Certificates.X509ContentType.Pkcs12));
+
+        var site = new Site { Name = "Cert", Host = "files.example.org" };
+        ui.Services.Sites.AddOrUpdate(site);
+        var vm = new SiteManagerViewModel(ui.Services);
+        var window = new DackelFxp.App.Views.Dialogs.SiteManagerWindow { DataContext = vm, Width = 960, Height = 700 };
+        window.Show();
+        vm.SelectedNode = vm.Roots.First(n => n.Site?.Id == site.Id);
+        Dispatcher.UIThread.RunJobs();
+        var file = window.FindControl<TextBox>("ClientCertBox")!;
+        var passphrase = window.FindControl<TextBox>("ClientCertPassphraseBox")!;
+        Assert.False(passphrase.IsEnabled); // no certificate, nothing to enter
+
+        file.Text = locked;
+        await vm.ClientCertificateCheckTask;
+        Assert.True(passphrase.IsEnabled);
+        Assert.True(vm.ClientCertificateHasProblem);
+
+        passphrase.Text = "wrong";
+        await vm.ClientCertificateCheckTask;
+        Assert.True(vm.ClientCertificateHasProblem);
+        Shot(window, "site-manager-cert-wrong.png");
+
+        // Saving with a wrong passphrase asks first; "No" keeps the stored site unchanged.
+        ui.Services.Dialogs.Owner = ui.Window;
+        var saving = vm.SaveCommand.ExecuteAsync(null);
+        await UiFixture.WaitUntilAsync(() => ui.Window.OwnedWindows.Count == 1);
+        ui.Window.OwnedWindows[0].Close();
+        await saving;
+        Assert.Equal("", ui.Services.Sites.Find(site.Id)!.ClientCertificatePath);
+
+        passphrase.Text = "right";
+        await vm.ClientCertificateCheckTask;
+        Assert.False(vm.ClientCertificateHasProblem);
+        Assert.Contains("CN=ui-client", vm.ClientCertificateStatus);
+
+        // A file without protection: the old passphrase is dropped and the field is disabled.
+        file.Text = open;
+        await vm.ClientCertificateCheckTask;
+        Dispatcher.UIThread.RunJobs();
+        Assert.False(passphrase.IsEnabled);
+        Assert.Equal("", passphrase.Text ?? "");
+        Assert.False(vm.ClientCertificateHasProblem);
+        Shot(window, "site-manager-cert-open.png");
+
+        await vm.SaveCommand.ExecuteAsync(null);
+        var saved = ui.Services.Sites.Find(site.Id)!;
+        Assert.Equal((open, ""), (saved.ClientCertificatePath, saved.ClientCertificatePassphrase));
+        window.Close();
+
+        static void Shot(Window window, string name)
+        {
+            Dispatcher.UIThread.RunJobs();
+#pragma warning disable CS0618 // Bitmap.Save(string): simple PNG output is enough here
+            if (Environment.GetEnvironmentVariable("DACKELFXP_SHOTS") is { } folder) window.CaptureRenderedFrame()?.Save(Path.Combine(folder, name));
+#pragma warning restore CS0618
+        }
     }
 
     [AvaloniaFact]

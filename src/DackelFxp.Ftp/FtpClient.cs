@@ -30,6 +30,7 @@ public sealed class FtpClient : IRemoteClient
     private static readonly ConcurrentDictionary<string, bool> Tls12Hosts = new(StringComparer.OrdinalIgnoreCase);
     private SslProtocols _negotiatedTls;
     private long _copiedBytes;
+    private FtpClientCertificate? _clientCertificate;
 
     internal long Id { get; } = Interlocked.Increment(ref _nextId);
 
@@ -86,9 +87,16 @@ public sealed class FtpClient : IRemoteClient
         _sscn = false;
         _features = new(StringComparer.OrdinalIgnoreCase);
 
+        // Before connecting: an unusable file should not cost a connection attempt.
+        if (UsesTls && Options.ClientCertificatePath.Length > 0 && _clientCertificate is null)
+        {
+            _clientCertificate = FtpClientCertificate.Load(Options.ClientCertificatePath, Options.ClientCertificatePassphrase);
+            _control.WriteLog(FtpLogKind.Tls, Lang.T($"Client-Zertifikat: {_clientCertificate.Certificate.Subject}", $"Client certificate: {_clientCertificate.Certificate.Subject}"));
+        }
+
         await _control.ConnectAsync(Options.Host, Options.Port, Options.ConnectTimeout, ct).ConfigureAwait(false);
         if (Options.TlsMode == FtpTlsMode.Implicit)
-            await _control.UpgradeToTlsAsync(Options.Host, ValidateCertificate, ct, EffectiveTlsProtocols).ConfigureAwait(false);
+            await _control.UpgradeToTlsAsync(Options.Host, ValidateCertificate, ct, EffectiveTlsProtocols, _clientCertificate?.Context).ConfigureAwait(false);
 
         var welcome = await _control.ReadReplyAsync(ct).ConfigureAwait(false);
         while (welcome.IsPreliminary) welcome = await _control.ReadReplyAsync(ct).ConfigureAwait(false);
@@ -100,7 +108,7 @@ public sealed class FtpClient : IRemoteClient
             var auth = await _control.ExecuteAsync("AUTH TLS", ct).ConfigureAwait(false);
             if (!auth.IsSuccess) auth = await _control.ExecuteAsync("AUTH SSL", ct).ConfigureAwait(false);
             if (!auth.IsSuccess) throw new FtpCommandException("AUTH TLS", auth);
-            await _control.UpgradeToTlsAsync(Options.Host, ValidateCertificate, ct, EffectiveTlsProtocols).ConfigureAwait(false);
+            await _control.UpgradeToTlsAsync(Options.Host, ValidateCertificate, ct, EffectiveTlsProtocols, _clientCertificate?.Context).ConfigureAwait(false);
         }
 
         _negotiatedTls = _control.TlsProtocol;
@@ -428,7 +436,7 @@ public sealed class FtpClient : IRemoteClient
         if (!reply.IsPreliminary) throw new FtpCommandException(command, reply);
         await channel.AcceptAsync(Options.DataTimeout, ct).ConfigureAwait(false);
         if (UsesTls && _protected == true)
-            await channel.SecureAsync(Options.Host, ValidateCertificate, EffectiveTlsProtocols, ct).ConfigureAwait(false);
+            await channel.SecureAsync(Options.Host, ValidateCertificate, EffectiveTlsProtocols, _clientCertificate?.Context, ct).ConfigureAwait(false);
     }
 
     private async Task FinishDataTransferCoreAsync(string command, CancellationToken ct)
@@ -692,6 +700,7 @@ public sealed class FtpClient : IRemoteClient
     public async ValueTask DisposeAsync()
     {
         await _control.DisposeAsync().ConfigureAwait(false);
+        _clientCertificate?.Dispose();
         _opLock.Dispose();
     }
 }

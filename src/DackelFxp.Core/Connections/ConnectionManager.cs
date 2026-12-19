@@ -136,6 +136,8 @@ public sealed class ConnectionManager : IAsyncDisposable
         },
         ClearControlChannel = site.ClearControlChannel,
         CertificateValidator = (cert, chain, errors) => ValidateCertificate(site, cert, errors),
+        ClientCertificatePath = site.ClientCertificatePath,
+        ClientCertificatePassphrase = site.ClientCertificatePassphrase,
         DataMode = site.DataMode,
         PassiveUseControlHost = site.PassiveUseControlHost,
         ListMethod = site.ListMethod,

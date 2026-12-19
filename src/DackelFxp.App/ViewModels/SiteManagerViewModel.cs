@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.Input;
 using DackelFxp.App.Services;
 using DackelFxp.Core.Sites;
 using DackelFxp.Ftp;
+using DackelFxp.Ftp.Protocol;
 using DackelFxp.Ftp.Transfer;
 
 namespace DackelFxp.App.ViewModels;
@@ -92,6 +93,9 @@ public sealed partial class SiteManagerViewModel : ObservableObject
 
     partial void OnEditSiteChanged(Site? value)
     {
+        OnPropertyChanged(nameof(ClientCertificatePath));
+        OnPropertyChanged(nameof(ClientCertificatePassphrase));
+        StartClientCertificateCheck(TimeSpan.Zero);
         OnPropertyChanged(nameof(Port));
         OnPropertyChanged(nameof(Protocol));
         OnPropertyChanged(nameof(IsSftp));
@@ -106,6 +110,97 @@ public sealed partial class SiteManagerViewModel : ObservableObject
         if (path is null || EditSite != site) return;
         site.PrivateKeyPath = path;
         KeyPathChanged?.Invoke(path);
+    }
+
+    /// <summary>Client certificate file of the edited site; every change checks the file.</summary>
+    public string ClientCertificatePath
+    {
+        get => EditSite?.ClientCertificatePath ?? "";
+        set
+        {
+            if (EditSite is not { } site || site.ClientCertificatePath == (value ?? "")) return;
+            site.ClientCertificatePath = value ?? "";
+            OnPropertyChanged();
+            StartClientCertificateCheck(CheckDelay);
+        }
+    }
+
+    public string ClientCertificatePassphrase
+    {
+        get => EditSite?.ClientCertificatePassphrase ?? "";
+        set
+        {
+            if (EditSite is not { } site || site.ClientCertificatePassphrase == (value ?? "")) return;
+            site.ClientCertificatePassphrase = value ?? "";
+            OnPropertyChanged();
+            StartClientCertificateCheck(CheckDelay);
+        }
+    }
+
+    /// <summary>False if no certificate is set or its file is not protected: there is nothing to enter then.</summary>
+    [ObservableProperty] public partial bool ClientCertificateUsesPassphrase { get; private set; }
+    /// <summary>Result of the last check, shown below the passphrase. Empty = no certificate.</summary>
+    [ObservableProperty] public partial string ClientCertificateStatus { get; private set; } = "";
+    [ObservableProperty] public partial bool ClientCertificateHasProblem { get; private set; }
+
+    /// <summary>Waits for a pause in typing: opening a protected file is deliberately slow.</summary>
+    private static readonly TimeSpan CheckDelay = TimeSpan.FromMilliseconds(300);
+    private int _checkVersion;
+    /// <summary>The running check (for tests).</summary>
+    internal Task ClientCertificateCheckTask { get; private set; } = Task.CompletedTask;
+
+    private void StartClientCertificateCheck(TimeSpan delay) => ClientCertificateCheckTask = CheckClientCertificateAsync(delay);
+
+    private async Task CheckClientCertificateAsync(TimeSpan delay)
+    {
+        var version = ++_checkVersion;
+        var site = EditSite;
+        if (site is null || site.ClientCertificatePath.Length == 0)
+        {
+            ClientCertificateUsesPassphrase = false;
+            ClientCertificateHasProblem = false;
+            ClientCertificateStatus = "";
+            return;
+        }
+
+        if (delay > TimeSpan.Zero) await Task.Delay(delay);
+        if (version != _checkVersion) return;
+        var check = await RunCheckAsync(site);
+        if (version == _checkVersion) ApplyCheck(site, check);
+    }
+
+    private static Task<FtpClientCertificateCheck> RunCheckAsync(Site site)
+    {
+        var (path, passphrase) = (site.ClientCertificatePath, site.ClientCertificatePassphrase);
+        return Task.Run(() => FtpClientCertificateCheck.Run(path, passphrase));
+    }
+
+    private void ApplyCheck(Site site, FtpClientCertificateCheck check)
+    {
+        if (check.NeedsPassphrase == false && site.ClientCertificatePassphrase.Length > 0)
+        {
+            // Left over from another file; it would only be in the way.
+            site.ClientCertificatePassphrase = "";
+            OnPropertyChanged(nameof(ClientCertificatePassphrase));
+        }
+        ClientCertificateUsesPassphrase = check.NeedsPassphrase != false;
+        ClientCertificateHasProblem = !check.IsUsable || check.IsExpired || check.IsNotYetValid;
+        ClientCertificateStatus = check switch
+        {
+            { Error: { } error } => error,
+            { IsExpired: true } => Lang.T($"Abgelaufen am {check.NotAfter:d}: {check.Subject}", $"Expired on {check.NotAfter:d}: {check.Subject}"),
+            { IsNotYetValid: true } => Lang.T($"Erst gültig ab {check.NotBefore:d}: {check.Subject}", $"Not valid before {check.NotBefore:d}: {check.Subject}"),
+            _ => Lang.T($"OK, gültig bis {check.NotAfter:d}: {check.Subject}", $"OK, valid until {check.NotAfter:d}: {check.Subject}"),
+        };
+    }
+
+    [RelayCommand]
+    private async Task BrowseClientCertificateAsync()
+    {
+        if (EditSite is not { } site) return;
+        var path = await _services.Dialogs.PickOpenFileAsync(Lang.T("Client-Zertifikat wählen", "Choose client certificate"), "*");
+        if (path is null || EditSite != site) return;
+        ClientCertificatePath = path;
     }
 
     /// <summary>The key file was chosen in the file picker (the site itself raises no change events).</summary>
@@ -200,11 +295,23 @@ public sealed partial class SiteManagerViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void Save()
+    private async Task SaveAsync()
     {
-        if (EditSite is null) return;
-        _services.Sites.AddOrUpdate(EditSite);
-        Rebuild(EditSite.Id);
+        if (EditSite is not { } site) return;
+        if (!site.IsSftp && site.ClientCertificatePath.Length > 0)
+        {
+            // Check again: the last one may still be running or be outdated.
+            _checkVersion++;
+            var check = await RunCheckAsync(site);
+            if (EditSite != site) return;
+            ApplyCheck(site, check);
+            // Only ask, do not refuse: the file may just be on a drive that is not connected right now.
+            if (!check.IsUsable && !await _services.Dialogs.ConfirmAsync(Lang.T("Client-Zertifikat", "Client certificate"),
+                    check.Error + "\n\n" + Lang.T("Site trotzdem speichern?", "Save the site anyway?"))) return;
+            if (EditSite != site) return;
+        }
+        _services.Sites.AddOrUpdate(site);
+        Rebuild(site.Id);
     }
 
     [RelayCommand]

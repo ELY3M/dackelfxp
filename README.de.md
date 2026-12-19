@@ -12,6 +12,7 @@ Vorbild ist FlashFXP: zwei Browser-Seiten, Site-Manager, Queue und Site-zu-Site-
 - **Protokolle:** FTP, FTPS explizit (`AUTH TLS`) und implizit (Port 990), `PROT P/C`, `CCC`, TLS 1.2/1.3
   - Automatischer Wechsel auf TLS 1.2, wenn der Server Session-Reuse auf der Datenverbindung verlangt (z. B. vsftpd `require_ssl_reuse`)
   - Zertifikatsprüfung mit Dialog, Fingerprint pro Site speicherbar
+  - Client-Zertifikate pro Site (`.pfx`/`.p12` oder `.pem` mit privatem Schlüssel, optional mit Passphrase)
 - **SFTP** (SSH, über [SSH.NET](https://github.com/sshnet/SSH.NET)): Anmeldung mit Passwort und/oder privater Schlüsseldatei (OpenSSH, PKCS#8 oder PuTTY `.ppk`, optional mit Passphrase); der Host-Key wird beim ersten Verbinden per Dialog geprüft und kann pro Site gespeichert werden – ein geänderter Key wird als Warnung gemeldet
 - **FXP:** Site-zu-Site, **Secure FXP per SSCN (PASV- oder PORT-Seite) und CPSV**, `PRET` (drftpd), Resume per `REST`, Fallback auf die andere PASV-Richtung. Die funktionierende Variante wird pro Site-Paar gemerkt.
 - **Datenverbindung:** PASV, EPSV, PORT, EPRT, Port-Bereich und externe IP für aktiven Modus, NAT-Korrektur bei privaten PASV-Adressen

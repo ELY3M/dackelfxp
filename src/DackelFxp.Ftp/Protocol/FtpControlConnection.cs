@@ -69,7 +69,7 @@ public sealed class FtpControlConnection : IAsyncDisposable
 
     /// <summary>Wraps the current stream in TLS (AUTH TLS or implicit FTPS).</summary>
     public async Task UpgradeToTlsAsync(string targetHost, RemoteCertificateValidationCallback validation, CancellationToken ct,
-        SslProtocols protocols = SslProtocols.None)
+        SslProtocols protocols = SslProtocols.None, SslStreamCertificateContext? clientCertificate = null)
     {
         if (_stream is null) throw new FtpConnectionException(Lang.T("Nicht verbunden", "Not connected"));
         if (_bufferEnd != _bufferStart || _partial.Length > 0 || _pendingRead is not null) throw new FtpException(Lang.T("Unerwartete Daten vor dem TLS-Handshake", "Unexpected data before the TLS handshake"));
@@ -77,7 +77,7 @@ public sealed class FtpControlConnection : IAsyncDisposable
         var ssl = new SslStream(_stream, leaveInnerStreamOpen: false);
         try
         {
-            await ssl.AuthenticateAsClientAsync(FtpTls.CreateClientOptions(targetHost, validation, protocols), ct).ConfigureAwait(false);
+            await ssl.AuthenticateAsClientAsync(FtpTls.CreateClientOptions(targetHost, validation, protocols, clientCertificate), ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is AuthenticationException or IOException)
         {
@@ -316,7 +316,7 @@ public sealed class FtpControlConnection : IAsyncDisposable
         {
             // Best effort close_notify: some servers log or mishandle a TLS session that just vanishes.
             try { await ssl.ShutdownAsync().WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false); }
-            catch (Exception ex) when (ex is IOException or TimeoutException or ObjectDisposedException or InvalidOperationException) { }
+            catch { /* closing anyway; OpenSSL even throws CryptographicException if the handshake was not completed */ }
         }
         if (_stream is not null)
         {

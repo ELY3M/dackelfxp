@@ -82,12 +82,13 @@ internal sealed class FtpDataChannel : IAsyncDisposable
         _stream = new NetworkStream(_socket, ownsSocket: true);
     }
 
-    public async Task SecureAsync(string targetHost, RemoteCertificateValidationCallback validation, SslProtocols protocols, CancellationToken ct)
+    public async Task SecureAsync(string targetHost, RemoteCertificateValidationCallback validation, SslProtocols protocols,
+        SslStreamCertificateContext? clientCertificate, CancellationToken ct)
     {
         var ssl = new SslStream(Stream, leaveInnerStreamOpen: false);
         try
         {
-            await ssl.AuthenticateAsClientAsync(FtpTls.CreateClientOptions(targetHost, validation, protocols), ct).ConfigureAwait(false);
+            await ssl.AuthenticateAsClientAsync(FtpTls.CreateClientOptions(targetHost, validation, protocols, clientCertificate), ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is AuthenticationException or IOException)
         {

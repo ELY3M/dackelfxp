@@ -38,6 +38,23 @@ public sealed class FakeFtpServer : IAsyncDisposable
     public bool RequirePret { get; set; }
     /// <summary>Refuse PROT C (forces encrypted data).</summary>
     public bool RequireProtP { get; set; }
+    /// <summary>Require a TLS client certificate on control and data connections.</summary>
+    public bool RequireClientCertificate { get; set; }
+    /// <summary>Thumbprints of the client certificates, one entry per TLS handshake (control, then data).</summary>
+    public ConcurrentQueue<string?> ClientCertificates { get; } = new();
+
+    private SslServerAuthenticationOptions ServerOptions() => new()
+    {
+        ServerCertificate = Certificate,
+        ClientCertificateRequired = RequireClientCertificate,
+        RemoteCertificateValidationCallback = (_, cert, _, _) =>
+        {
+            if (!RequireClientCertificate) return true;
+            ClientCertificates.Enqueue(cert?.GetCertHashString());
+            return cert is not null;
+        },
+    };
+
     /// <summary>Refuse PORT (e.g. FXP disabled for this direction).</summary>
     public bool RefusePort { get; set; }
     /// <summary>Delay per RETR to make transfers overlap (concurrency tests).</summary>
@@ -160,7 +177,7 @@ public sealed class FakeFtpServer : IAsyncDisposable
         private async Task UpgradeAsync(CancellationToken ct)
         {
             var ssl = new SslStream(_stream, false);
-            await ssl.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = Certificate }, ct);
+            await ssl.AuthenticateAsServerAsync(server.ServerOptions(), ct);
             _stream = ssl;
         }
 
@@ -367,7 +384,7 @@ public sealed class FakeFtpServer : IAsyncDisposable
                     if (_sscn || _cpsv)
                         await ssl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions { TargetHost = "localhost", RemoteCertificateValidationCallback = (_, _, _, _) => true }, ct);
                     else
-                        await ssl.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = Certificate }, ct);
+                        await ssl.AuthenticateAsServerAsync(server.ServerOptions(), ct);
                     data = ssl;
                 }
 

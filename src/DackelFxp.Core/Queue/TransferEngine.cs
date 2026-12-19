@@ -252,7 +252,7 @@ public sealed class TransferEngine : IAsyncDisposable
                         && !cmd.Command.StartsWith("PASS", StringComparison.Ordinal)
                         && !cmd.Command.StartsWith("USER", StringComparison.Ordinal)
                         && !cmd.Command.StartsWith("CONNECT", StringComparison.Ordinal)
-                        || ex is SftpErrorException { IsPermanent: true }
+                        || ex is SftpErrorException { IsPermanent: true } or FtpClientCertificateException
                         || ex is UnauthorizedAccessException or FileNotFoundException or DirectoryNotFoundException
                         || ex is InvalidOperationException;
         if (permanent || item.Attempts > maxRetries)
