@@ -162,6 +162,64 @@ public class MainWindowTests
     }
 
     [AvaloniaFact]
+    public async Task Recursive_Search_Keeps_Time_Stamps_And_Status_And_Skips_Unreadable_Folders()
+    {
+        await using var ui = await UiFixture.CreateAsync(server =>
+        {
+            server.Directories["/incoming/locked"] = true;
+            server.UnlistableDirectories["/incoming/locked"] = true;
+        });
+        var remote = Assert.IsType<DackelFxp.Core.Browsing.RemoteBrowser>(ui.Vm.Left.Browser);
+        var listing = await remote.ListRecursivelyAsync("/incoming", TestContext.Current.CancellationToken);
+        Assert.True(listing.IsPartial);
+        Assert.Contains(listing.Entries, entry => entry.Path == "/incoming/Release-GRP/a.rar");
+        var shown = ui.Vm.Left.AllEntries.Single(entry => entry.Name == "b.nfo").Entry.Modified;
+        Assert.NotNull(shown);
+        Assert.Equal(shown, listing.Entries.Single(entry => entry.Path == "/incoming/b.nfo").Modified);
+
+        var status = ui.Vm.Left.StatusText;
+        ui.Services.Dialogs.Owner = ui.Window;
+        await ui.Vm.Left.SearchRecursivelyCommand.ExecuteAsync(null);
+        Assert.Single(ui.Window.OwnedWindows).Close();
+        Assert.Equal(status, ui.Vm.Left.StatusText);
+    }
+
+    [AvaloniaFact]
+    public async Task Site_Manager_Shows_And_Keeps_An_Encoding_That_Is_Not_In_The_List()
+    {
+        await using var ui = await UiFixture.CreateAsync();
+        var site = new Site { Name = "Encoding test", Host = "x", Encoding = "windows-1250" };
+        ui.Services.Sites.AddOrUpdate(site);
+        var vm = new SiteManagerViewModel(ui.Services);
+        var window = new DackelFxp.App.Views.Dialogs.SiteManagerWindow { DataContext = vm, Width = 960, Height = 700 };
+        window.Show();
+        var tabs = window.GetVisualDescendants().OfType<TabControl>().Single();
+        void Select(Guid id)
+        {
+            vm.SelectedNode = vm.Roots.First(n => n.Site?.Id == id);
+            Dispatcher.UIThread.RunJobs();
+        }
+        Select(ui.Vm.Left.Site!.Id);
+        ComboBox? box = null;
+        for (var i = 0; i < tabs.ItemCount && box is null; i++)
+        {
+            tabs.SelectedIndex = i;
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            box = window.GetVisualDescendants().OfType<ComboBox>().FirstOrDefault(c => ReferenceEquals(c.ItemsSource, vm.Encodings));
+        }
+        Assert.Equal("auto", box!.SelectedItem);
+        Select(site.Id);
+        Assert.Equal("windows-1250", box.SelectedItem);
+        Select(ui.Vm.Left.Site!.Id);
+        Assert.Equal("auto", box.SelectedItem);
+        Select(site.Id);
+        await vm.SaveCommand.ExecuteAsync(null);
+        Assert.Equal("windows-1250", ui.Services.Sites.Find(site.Id)!.Encoding);
+        window.Close();
+    }
+
+    [AvaloniaFact]
     public async Task Drag_Remote_Folder_To_Local_Pane_Downloads_It()
     {
         await using var ui = await UiFixture.CreateAsync();

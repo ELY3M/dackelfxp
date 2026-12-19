@@ -92,7 +92,8 @@ public sealed partial class SiteManagerViewModel : ObservableObject
     public static FtpPretMode[] PretModes { get; } = Enum.GetValues<FtpPretMode>();
     public static FxpSecureMode[] FxpSecureModes { get; } = Enum.GetValues<FxpSecureMode>();
     public static FxpPassiveSide[] FxpPassiveSides { get; } = Enum.GetValues<FxpPassiveSide>();
-    public static string[] Encodings { get; } = ["auto", "utf-8", "iso-8859-1", "windows-1252", "ibm437"];
+    /// <summary>Encodings to choose from; others (e.g. from an import) are added when a site that uses them is opened.</summary>
+    public ObservableCollection<string> Encodings { get; } = ["auto", "utf-8", "iso-8859-1", "windows-1252", "ibm437"];
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasSite))]
@@ -179,6 +180,12 @@ public sealed partial class SiteManagerViewModel : ObservableObject
 
     public bool IsSftp => EditSite?.IsSftp == true;
     public bool IsFtp => EditSite is { IsSftp: false };
+
+    partial void OnEditSiteChanging(Site? value)
+    {
+        // Before the binding looks for the value, otherwise the field stays empty.
+        if (value is { Encoding.Length: > 0 } site && !Encodings.Contains(site.Encoding)) Encodings.Add(site.Encoding);
+    }
 
     partial void OnEditSiteChanged(Site? value)
     {

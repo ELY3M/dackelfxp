@@ -41,12 +41,11 @@ internal static class RecursiveListing
             List<FtpListItem> entries;
             try
             {
-                entries = client is FtpClient ftp
-                    ? await ftp.ListIncludingHiddenAsync(directory, ct).ConfigureAwait(false)
-                    : await client.ListAsync(directory, ct).ConfigureAwait(false);
+                // Same list method as the pane: LIST has coarser time stamps than MLSD, and downloads take them over.
+                entries = await client.ListAsync(directory, ct).ConfigureAwait(false);
             }
             catch (Exception ex) when (directory != root && ex is (UnauthorizedAccessException or FileNotFoundException
-                                               or FtpCommandException { Reply.Code: 550 }
+                                               or FtpCommandException { Reply.Code: 450 or 550 }
                                                or SftpErrorException { IsPermanent: true, IsLoginFailure: false }))
             {
                 partial = true;

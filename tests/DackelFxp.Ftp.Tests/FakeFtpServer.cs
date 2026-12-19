@@ -36,6 +36,8 @@ public sealed class FakeFtpServer : IAsyncDisposable
     public bool SupportsCpsv { get; set; } = true;
     public bool SupportsMlsd { get; set; } = true;
     public bool RequirePret { get; set; }
+    /// <summary>Directories that can be entered, but refuse a listing with 450.</summary>
+    public ConcurrentDictionary<string, bool> UnlistableDirectories { get; } = new();
     /// <summary>Refuse PROT C (forces encrypted data).</summary>
     public bool RequireProtP { get; set; }
     /// <summary>Require a TLS client certificate on control and data connections.</summary>
@@ -352,6 +354,8 @@ public sealed class FakeFtpServer : IAsyncDisposable
             if (_pasvListener is null && _portTarget is null) { await ReplyAsync("425 Use PASV or PORT first", ct); return; }
             var path = Resolve(verb is "LIST" or "MLSD" && arg.StartsWith('-') ? "" : arg);
             if (verb == "RETR" && !server.Files.ContainsKey(path)) { await ReplyAsync("550 No such file", ct); ResetData(); return; }
+
+            if (verb is "LIST" or "MLSD" && server.UnlistableDirectories.ContainsKey(path)) { await ReplyAsync("450 Permission denied", ct); ResetData(); return; }
 
             Socket dataSocket;
             try

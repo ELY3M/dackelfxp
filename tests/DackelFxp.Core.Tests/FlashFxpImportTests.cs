@@ -19,6 +19,7 @@ public sealed class FlashFxpImportTests
         Assert.Equal("Jörg", unicode.User);
         Assert.Equal("pässwörd€", unicode.Password);
         Assert.Equal("/pub/übung", unicode.RemotePath);
+        Assert.Equal("Zeile 1\nZeile 2 mit = und [Klammern]", unicode.Notes.ReplaceLineEndings("\n"));
         Assert.Equal(SiteLoginType.Anonymous, preview.Sites.Single(site => site.Name == "anonymous").LoginType);
 
         var root = Directory.CreateTempSubdirectory();
@@ -65,6 +66,7 @@ public sealed class FlashFxpImportTests
         Assert.Equal((200, 100), (speed.DownloadLimitKb, speed.UploadLimitKb));
         Assert.True(Find("opt-indirect-fxp").DisableFxp);
         Assert.Equal("windows-1250", Find("opt-encoding-windows-1250").Encoding);
+        Assert.Equal("utf-8", Find("opt-encoding-utf8").Encoding);
         Assert.Equal("Grüße ／ Slash", Find("München-Umlaute").Group);
         Assert.Equal(SiteProtocol.Sftp, Find("SFTP").Protocol);
         Assert.Empty(Find("testsite3-explicit-customport-cert").ClientCertificatePath);

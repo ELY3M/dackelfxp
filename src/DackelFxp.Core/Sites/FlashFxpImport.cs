@@ -115,7 +115,7 @@ public static class FlashFxpImport
             if (Option(options, 32) == '1') site.UploadLimitKb = Number(Field("USL"), 0);
             if (!site.IsSftp)
             {
-                site.Encoding = Field("CP") is { Length: > 0 } encoding ? encoding : "auto";
+                site.Encoding = EncodingName(Field("CP"));
                 site.LoginCommands = Field("cmd")?.Replace('\u0001', '\n') ?? "";
             }
             sites.Add(site);
@@ -124,6 +124,18 @@ public static class FlashFxpImport
 
     private static InvalidDataException InvalidFile() => new(Lang.T("Ungültige oder zu große FlashFXP-Site-Datei.",
         "Invalid or oversized FlashFXP site file."));
+
+    /// <summary>Name as used by the site manager; "auto" if .NET does not know the encoding.</summary>
+    private static string EncodingName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return "auto";
+        try
+        {
+            Encoding.GetEncoding(name.Trim());
+            return name.Trim().ToLowerInvariant();
+        }
+        catch (ArgumentException) { return "auto"; }
+    }
 
     private static char Option(string? options, int index) => options?.Length > index ? options[index] : '\0';
 
@@ -179,7 +191,8 @@ public static class FlashFxpImport
             },
             LocalPath = Value(element, "LOCALPATH", "LPATH") ?? "",
             RemotePath = Value(element, "REMOTEPATH", "RPATH") ?? "",
-            Notes = Value(element, "NOTES", "REMARK") ?? "",
+            // The export indents the CDATA section.
+            Notes = Value(element, "NOTES", "REMARK")?.Trim() ?? "",
         };
         foreach (var bookmark in element.Elements().Where(child => Is(child, "BOOKMARK")))
             if (Value(bookmark, "REMOTE") is { Length: > 0 } remote)

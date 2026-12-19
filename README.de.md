@@ -18,6 +18,8 @@ Vorbild ist FlashFXP: zwei Browser-Seiten, Site-Manager, Queue und Site-zu-Site-
 - **FXP:** Site-zu-Site, **Secure FXP per SSCN (PASV- oder PORT-Seite) und CPSV**, `PRET` (drftpd), Resume per `REST`, Fallback auf die andere PASV-Richtung. Die funktionierende Variante wird pro Site-Paar gemerkt.
 - **Datenverbindung:** PASV, EPSV, PORT, EPRT, Port-Bereich und externe IP für aktiven Modus (*Einstellungen → Verbindung*), NAT-Korrektur bei privaten PASV-Adressen
 - **Listing:** MLSD, `LIST -al`, `STAT -l`; Parser für Unix (inkl. glftpd/drftpd), Windows/IIS und MLSD; Zeitzone und Zeichensatz pro Site
+- **Rekursive Suche:** durchsucht alle Unterordner einer Site (Kontextmenü oder `LIST -AR` in der Befehlszeile); Ordner öffnen, Dateien direkt aus den Treffern herunterladen oder in die Queue legen
+- **FlashFXP-Import** (Site-Manager): Sites aus einem `.ftp`-Export oder der `Sites.dat`, mit Vorschau zur Auswahl einzelner Sites oder Ordner; vorhandene Sites bleiben erhalten
 - **Site-zu-Site über diesen Rechner:** FXP braucht zwei FTP-Server. Ist eine Seite SFTP oder ist direktes FXP im Site-Manager abgeschaltet, laufen die Daten stattdessen durch DackelFXP (Download und Upload gleichzeitig, mit Byte-Fortschritt und Resume); vor der ersten solchen Übertragung erscheint ein Hinweis
 - **Queue:** Download, Upload und FXP, Ordner werden rekursiv aufgelöst, mehrere parallele Slots, Retry mit Pause, Speedlimit (global, pro Site getrennt für Download und Upload), Speichern und Laden, Pausieren, Umsortieren
 - **Datei existiert:** eigene Regel für Ziel kleiner, gleich groß oder größer (Fortsetzen, Überspringen, Überschreiben, Umbenennen, Nachfragen)
@@ -111,7 +113,7 @@ tools/                Dev-FTP-Server, Icon-Generator, Release-Skript
 - Raw- und Benutzerbefehle (`SITE ...`) funktionieren nur bei FTP-Sites
 - Secure FXP (SSCN/CPSV) ist gegen den eingebauten Test-Server geprüft, aber nicht gegen echte glftpd/drftpd/ioFTPD-Server
 - FXP-Transfers zeigen keinen Byte-Fortschritt, nur die Laufzeit (die Daten fließen direkt zwischen den Servern)
-- Kein Import von FlashFXP-Sites (`Sites.dat`)
+- FlashFXP-Import: keine passwortgeschützten Dateien, Lesezeichen aus `Bookmarks.dat` oder Client-Zertifikate; Passwörter kommen nur aus einem `.ftp`-Export, Sites aus der `Sites.dat` fragen beim Verbinden danach
 
 ## Sicherheit
 

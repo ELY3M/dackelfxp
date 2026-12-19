@@ -137,7 +137,7 @@
               <TextBlock Grid.Row="3" Text="PRET" IsVisible="{Binding IsFtp}" />
               <ComboBox Classes="enum" Grid.Row="3" Grid.Column="1" ItemsSource="{x:Static vm:SiteManagerViewModel.PretModes}" SelectedItem="{Binding EditSite.PretMode}" IsVisible="{Binding IsFtp}" />
               <TextBlock Grid.Row="4" Text="{DynamicResource Site_Encoding}" />
-              <ComboBox Classes="enum" Grid.Row="4" Grid.Column="1" ItemsSource="{x:Static vm:SiteManagerViewModel.Encodings}" SelectedItem="{Binding EditSite.Encoding}" />
+              <ComboBox Classes="enum" Grid.Row="4" Grid.Column="1" ItemsSource="{Binding Encodings}" SelectedItem="{Binding EditSite.Encoding}" />
               <TextBlock Grid.Row="5" Text="{DynamicResource Site_TimeZone}" IsVisible="{Binding IsFtp}" />
               <NumericUpDown Grid.Row="5" Grid.Column="1" Value="{Binding EditSite.TimeZoneOffsetHours}" Minimum="-14" Maximum="14" Increment="0.5" FormatString="0.0" Width="120" HorizontalAlignment="Left" IsVisible="{Binding IsFtp}" />
               <TextBlock Grid.Row="6" Text="{DynamicResource Site_MaxConnections}" />

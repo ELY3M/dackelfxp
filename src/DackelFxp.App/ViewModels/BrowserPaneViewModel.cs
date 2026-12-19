@@ -334,7 +334,7 @@ public sealed partial class BrowserPaneViewModel : ObservableObject
                 (file, start, owner) => RecursiveDownloadHandler?.Invoke(this, remote, file, start, owner) ?? Task.CompletedTask);
             if (_services.Dialogs.Owner is { } parent) window.Show(parent);
             else window.Show();
-            StatusText = "";
+            UpdateStatus();
         });
     }
 

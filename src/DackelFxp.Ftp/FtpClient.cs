@@ -483,17 +483,13 @@ public sealed class FtpClient : IRemoteClient
     public Task<List<string>> ListRawAsync(string? path = null, CancellationToken ct = default) =>
         RunAsync(() => ListRawCoreAsync(path, ct), ct);
 
-    public Task<List<FtpListItem>> ListIncludingHiddenAsync(string path, CancellationToken ct) =>
-        RunAsync(async () => FtpListParser.Parse(
-            await ListRawCoreAsync(path, ct, FtpListMethod.ListAl).ConfigureAwait(false), Options.TimeZoneOffset), ct);
-
-    private async Task<List<string>> ListRawCoreAsync(string? path, CancellationToken ct, FtpListMethod? listMethod = null)
+    private async Task<List<string>> ListRawCoreAsync(string? path, CancellationToken ct)
     {
         // CWD + LIST without argument: works with spaces in names on every server.
         if (!string.IsNullOrEmpty(path) && path != WorkingDirectory)
             await ChangeDirectoryCoreAsync(path, ct).ConfigureAwait(false);
 
-        var method = listMethod ?? Options.ListMethod;
+        var method = Options.ListMethod;
         if (method == FtpListMethod.Auto)
             method = _features.Contains("MLSD") || _features.Contains("MLST") ? FtpListMethod.Mlsd : FtpListMethod.ListAl;
 
