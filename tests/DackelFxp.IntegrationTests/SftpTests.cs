@@ -231,6 +231,63 @@ public sealed class SftpTests : IAsyncLifetime
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Engine_Relay_Overwrites_Only_After_Source_Starts(bool sourceExists)
+    {
+        RequireServer();
+        var root = Directory.CreateTempSubdirectory("dackel-relay").FullName;
+        var paths = new AppPaths(Path.Combine(root, "config"));
+        var sites = new SiteStore(paths);
+        sites.Load();
+        var settings = new SettingsStore(paths);
+        settings.Current.FileExists.WhenSmaller = DackelFxp.Core.Rules.ExistsAction.Overwrite;
+        await using var connections = new ConnectionManager(sites, settings, new TrustingPrompt());
+        var queue = new TransferQueue();
+        await using var engine = new TransferEngine(queue, connections, sites, settings);
+        await using var ftp = new FakeFtpServer();
+        try
+        {
+            var ftpSite = new Site { Name = "ftp", Host = "127.0.0.1", Port = ftp.Port, User = "u", Password = "p", TlsMode = FtpTlsMode.None, RetryCount = 0 };
+            var sftpSite = new Site
+            {
+                Name = "sftp", Protocol = SiteProtocol.Sftp, Host = Host, Port = Port, User = User, Password = Password,
+                PrivateKeyPath = Key, KeyPassphrase = KeyPassphrase, RetryCount = 0,
+            };
+            sites.AddOrUpdate(ftpSite);
+            sites.AddOrUpdate(sftpSite);
+
+            const string sourcePath = "/source.bin";
+            if (sourceExists) ftp.Files[sourcePath] = [];
+            var targetPath = $"{_dir}/existing.bin";
+            var original = new byte[] { 1, 2, 3 };
+            await using var check = Client();
+            await check.ConnectAsync(Ct);
+            using var initial = new MemoryStream(original);
+            await check.UploadAsync(initial, targetPath, ct: Ct);
+
+            // The source was listed at 100 bytes before it disappeared or became empty.
+            queue.Add([new QueueItem
+            {
+                Kind = TransferKind.Fxp, Size = 100,
+                Source = new TransferEndpoint(ftpSite.Id, sourcePath, "ftp"),
+                Target = new TransferEndpoint(sftpSite.Id, targetPath, "sftp"),
+            }]);
+            await RunAsync(engine);
+
+            Assert.Equal(sourceExists ? QueueStatus.Done : QueueStatus.Failed, Assert.Single(queue.Snapshot()).Status);
+            using var actual = new MemoryStream();
+            await check.DownloadAsync(targetPath, actual, ct: Ct);
+            Assert.Equal(sourceExists ? Array.Empty<byte>() : original, actual.ToArray());
+        }
+        finally
+        {
+            await connections.DisconnectAllAsync();
+            StatsCleanup(root);
+        }
+    }
+
     private static async Task RunAsync(TransferEngine engine)
     {
         var done = new TaskCompletionSource();

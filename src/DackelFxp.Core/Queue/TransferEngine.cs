@@ -481,6 +481,12 @@ public sealed class TransferEngine : IAsyncDisposable
         {
             try
             {
+                // An overwrite can truncate the target as soon as it opens. Wait for source data or a clean EOF.
+                var firstRead = await pipe.Reader.ReadAsync(linked.Token).ConfigureAwait(false);
+                // Leave the buffer unexamined so the upload stream can read it from the beginning.
+                pipe.Reader.AdvanceTo(firstRead.Buffer.Start, firstRead.Buffer.Start);
+                linked.Token.ThrowIfCancellationRequested();
+
                 await using var stream = pipe.Reader.AsStream(leaveOpen: true);
                 await dst.Client.UploadAsync(stream, targetPath, offset, progress, _connections.GetLimiter(dst.Site), linked.Token).ConfigureAwait(false);
                 await pipe.Reader.CompleteAsync().ConfigureAwait(false);
