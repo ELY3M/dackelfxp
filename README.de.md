@@ -29,7 +29,7 @@ Vorbild ist FlashFXP: zwei Browser-Seiten, Site-Manager, Queue und Site-zu-Site-
 - **Sicherheit:** Passwörter AES-GCM-verschlüsselt, optional mit Master-Passwort (PBKDF2); Dateinamen aus Server-Listings werden geprüft, bevor lokal etwas geschrieben wird – ein bösartiger Server kann keine Dateien außerhalb des Zielordners ablegen
 - **Updates:** sucht beim Start nach einer neuen Version (höchstens einmal täglich, abschaltbar unter *Einstellungen → Allgemein*) oder über *Hilfe → Nach Updates suchen*. Unter Windows ersetzt DackelFXP die eigene `.exe`, nachdem die SHA-256-Prüfsumme verglichen wurde, unter Linux und macOS öffnet es die Download-Seite. Die Prüfung fragt die GitHub-API und überträgt keine Daten über dich oder deine Sites
 - **Oberfläche:** Drag & Drop zwischen den Seiten und aus dem Dateimanager, Lesezeichen, Filter, farbiges Protokoll pro Verbindung, helles/dunkles Design, einstellbare Schriftart (Standard Consolas) und Listen-Schriftgröße, optional Links oben sortieren, Deutsch/Englisch (live umschaltbar unter *Werkzeuge → Sprache*)
-- **Befehlszeile** unter dem Log: Raw- und eigene Befehle an die Site der linken oder rechten Seite, Antworten erscheinen im Log (Verlauf mit ↑/↓)
+- **Befehlszeile** unter dem Log: Raw- und eigene Befehle an die Site der linken oder rechten Seite, Antworten erscheinen im Log (Verlauf mit ↑/↓, Vervollständigung mit Tab). Das Menü *Befehle* bietet gängige FTP-Befehle und die eigenen an; `LIST`, `NLST` und `MLSD` öffnen ihre Ausgabe in einem Fenster
 
 ## Tastenkürzel
 
