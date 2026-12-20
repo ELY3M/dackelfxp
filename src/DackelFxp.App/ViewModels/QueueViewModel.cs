@@ -34,7 +34,8 @@ public sealed partial class QueueViewModel : ObservableObject
             Items.Clear();
             foreach (var item in order) Items.Add(item);
         };
-        services.Engine.RunningChanged += running => Dispatcher.UIThread.Post(() => IsRunning = running);
+        // Reads the current state: after a quick restart the end of the old run is reported last.
+        services.Engine.RunningChanged += _ => Dispatcher.UIThread.Post(() => IsRunning = services.Engine.IsRunning);
 
         var timer = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) => UpdateSummary());
         timer.Start();

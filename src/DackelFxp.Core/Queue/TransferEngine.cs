@@ -60,10 +60,14 @@ public sealed class TransferEngine : IAsyncDisposable
 
     public void Start()
     {
-        if (_stopCts is not null) return;
-        _stopCts = new CancellationTokenSource();
-        ApplySlotCount();
+        lock (_workerLock)
+        {
+            if (_stopCts is not null) return;
+            _stopCts = new CancellationTokenSource();
+        }
+        // Before the workers start: an empty queue could otherwise report its end first.
         RunningChanged?.Invoke(true);
+        ApplySlotCount();
     }
 
     private int DesiredSlots => Math.Max(1, _settings.Current.TransferSlots);
@@ -74,9 +78,9 @@ public sealed class TransferEngine : IAsyncDisposable
     /// </summary>
     public void ApplySlotCount()
     {
-        if (_stopCts is not { } cts) return;
         lock (_workerLock)
         {
+            if (_stopCts is not { } cts) return;
             _workers.RemoveAll(t => t.IsCompleted);
             while (_workerCount < DesiredSlots)
             {
@@ -101,19 +105,45 @@ public sealed class TransferEngine : IAsyncDisposable
 
     public async Task StopAsync()
     {
-        // Several workers may stop the queue at the same time.
-        if (Interlocked.Exchange(ref _stopCts, null) is not { } cts) return;
-        cts.Cancel();
-        foreach (var running in _running.Values) running.Cancel();
-        Task[] workers;
-        lock (_workerLock) workers = [.. _workers];
-        try { await Task.WhenAll(workers).ConfigureAwait(false); } catch (OperationCanceledException) { }
-        cts.Dispose();
-        lock (_workerLock)
-        {
-            _workers.Clear();
-            _workerCount = 0;
-        }
+        StoppedRun? run;
+        lock (_workerLock) run = EndRun();
+        // Null: not running, or somebody else already stops it.
+        if (run is not null) await FinishStopAsync(run).ConfigureAwait(false);
+    }
+
+    /// <summary>A run that has ended, but whose workers may still be finishing.</summary>
+    private sealed record StoppedRun(CancellationTokenSource Cts, Task Canceling, Task[] Workers);
+
+    /// <summary>
+    /// Ends the run that <paramref name="stop"/> belongs to. Null if that run has already ended,
+    /// even if another one was started since.
+    /// </summary>
+    private StoppedRun? TryCompleteRun(CancellationToken stop)
+    {
+        lock (_workerLock) return stop.IsCancellationRequested ? null : EndRun();
+    }
+
+    /// <summary>
+    /// Call with <see cref="_workerLock"/> held, so that a run's token is canceled exactly when the run is no
+    /// longer the current one. Running items use tokens linked to it. The worker bookkeeping is reset right
+    /// away, so the queue can be started again while the old workers are still finishing.
+    /// </summary>
+    private StoppedRun? EndRun()
+    {
+        if (_stopCts is not { } cts) return null;
+        _stopCts = null;
+        // The token is canceled on return, but the callbacks run elsewhere and not under the lock.
+        var run = new StoppedRun(cts, cts.CancelAsync(), [.. _workers]);
+        _workers.Clear();
+        _workerCount = 0;
+        return run;
+    }
+
+    private async Task FinishStopAsync(StoppedRun run)
+    {
+        await run.Canceling.ConfigureAwait(false);
+        try { await Task.WhenAll(run.Workers).ConfigureAwait(false); } catch (OperationCanceledException) { }
+        run.Cts.Dispose();
         RunningChanged?.Invoke(false);
     }
 
@@ -138,7 +168,9 @@ public sealed class TransferEngine : IAsyncDisposable
             {
                 if (Volatile.Read(ref _busyWorkers) == 0 && !_queue.HasPendingWork())
                 {
-                    _ = Task.Run(OnCompletedAsync, CancellationToken.None);
+                    // Several workers can get here; the first one completes the run.
+                    if (TryCompleteRun(stop) is { } run)
+                        _ = Task.Run(() => OnCompletedAsync(run), CancellationToken.None);
                     return;
                 }
                 try { await _signal.WaitAsync(TimeSpan.FromSeconds(1), stop).ConfigureAwait(false); }
@@ -156,22 +188,13 @@ public sealed class TransferEngine : IAsyncDisposable
         }
     }
 
-    private int _completing;
-
-    private async Task OnCompletedAsync()
+    private async Task OnCompletedAsync(StoppedRun run)
     {
-        if (Interlocked.Exchange(ref _completing, 1) == 1) return;
-        try
-        {
-            await StopAsync().ConfigureAwait(false);
-            if (_settings.Current.OnQueueComplete == CompletionAction.DisconnectAll)
-                await _connections.DisconnectAllAsync().ConfigureAwait(false);
-            QueueCompleted?.Invoke();
-        }
-        finally
-        {
-            Volatile.Write(ref _completing, 0);
-        }
+        await FinishStopAsync(run).ConfigureAwait(false);
+        // The queue may have been started again meanwhile; that run needs its connections.
+        if (_settings.Current.OnQueueComplete == CompletionAction.DisconnectAll && !IsRunning)
+            await _connections.DisconnectAllAsync().ConfigureAwait(false);
+        QueueCompleted?.Invoke();
     }
 
     private async Task ProcessAsync(QueueItem item, CancellationToken stop)

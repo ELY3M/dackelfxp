@@ -1,8 +1,10 @@
+using System.Collections.Concurrent;
 using System.Net.Security;
 using System.Security.Cryptography.X509Certificates;
 using DackelFxp.Core.Connections;
 using DackelFxp.Core.Infrastructure;
 using DackelFxp.Core.Queue;
+using DackelFxp.Core.Rules;
 using DackelFxp.Core.Settings;
 using DackelFxp.Core.Sites;
 using DackelFxp.Ftp;
@@ -662,5 +664,90 @@ public sealed class EngineTests : IAsyncLifetime
         var left = Assert.Single(_queue.Snapshot());
         Assert.Equal("missing", left.Name);
         Assert.True(File.Exists(Path.Combine(_root, "rm", "dir", "x.bin")));
+    }
+
+    /// <summary>
+    /// Several workers see the empty queue at the same moment. Only one of them may complete the run;
+    /// a late one must not stop a run that was started in the meantime.
+    /// </summary>
+    [Fact]
+    public async Task Restarting_Right_After_Completion_Runs_The_New_Items()
+    {
+        _settings.Current.TransferSlots = 8;
+        var changes = new ConcurrentQueue<bool>();
+        _engine.RunningChanged += changes.Enqueue;
+        var completions = 0;
+        _engine.QueueCompleted += () => Interlocked.Increment(ref completions);
+        for (var round = 1; round <= 2000; round++)
+        {
+            // Fails at once (unknown site), so the run consists of scheduling only.
+            var item = new QueueItem { Kind = TransferKind.Download, Source = Remote(new Site(), "/a.bin"), Target = Local(Path.Combine(_root, "a.bin")) };
+            _queue.Add([item]);
+            _engine.Start();
+            // Spins instead of awaiting: the next start must follow at once to meet a late worker.
+            Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref completions) >= round, TimeSpan.FromSeconds(30)));
+
+            Assert.Equal((round, QueueStatus.Failed), (round, item.Status));
+            Assert.Equal((round, round), (round, Volatile.Read(ref completions)));
+            Assert.Equal([true, false], changes);
+            changes.Clear();
+            _queue.Remove([item]);
+        }
+        await Task.Delay(50, Ct);
+        Assert.Equal(2000, Volatile.Read(ref completions));
+        Assert.Empty(changes);
+    }
+
+    [Fact]
+    public async Task Starting_While_The_Previous_Run_Still_Stops_Processes_The_Queue()
+    {
+        await using var server = new FakeFtpServer();
+        server.Files["/a.bin"] = new byte[10];
+        var site = AddSite(server, "src");
+        var target = Path.Combine(_root, "a.bin");
+        File.WriteAllBytes(target, [1]);
+        _settings.Current.TransferSlots = 1;
+        _settings.Current.FileExists = new FileExistsPolicy { WhenSmaller = ExistsAction.Ask };
+        var prompt = new BlockingExistsPrompt();
+        _engine.ExistsPrompt = prompt;
+        var failed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _engine.ItemFailed += (_, _) => failed.TrySetResult();
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _engine.QueueCompleted += () => done.TrySetResult();
+        var blocked = new QueueItem { Kind = TransferKind.Download, Source = Remote(site, "/a.bin"), Target = Local(target) };
+        var next = new QueueItem { Kind = TransferKind.Download, Source = Remote(new Site(), "/b.bin"), Target = Local(Path.Combine(_root, "b.bin")) };
+        _queue.Add([blocked, next]);
+
+        _engine.Start();
+        await prompt.Asked.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        // The open prompt keeps the old worker alive, so the stop cannot finish yet.
+        var stopping = _engine.StopAsync();
+        try
+        {
+            _engine.Start();
+            await failed.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+            Assert.False(stopping.IsCompleted);
+        }
+        finally
+        {
+            // Also after a failure: disposing the engine waits for the worker.
+            prompt.Answer.SetResult(ExistsDecision.Overwrite);
+        }
+        await stopping.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        await done.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        Assert.Equal((QueueStatus.Done, QueueStatus.Failed), (blocked.Status, next.Status));
+        Assert.Equal(10, new FileInfo(target).Length);
+    }
+
+    private sealed class BlockingExistsPrompt : IFileExistsPrompt
+    {
+        public readonly TaskCompletionSource Asked = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly TaskCompletionSource<ExistsDecision?> Answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<ExistsDecision?> AskAsync(QueueItem item, long sourceSize, long targetSize)
+        {
+            Asked.TrySetResult();
+            return Answer.Task;
+        }
     }
 }
