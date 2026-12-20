@@ -15,6 +15,7 @@ Vorbild ist FlashFXP: zwei Browser-Seiten, Site-Manager, Queue und Site-zu-Site-
   - Anmeldung mit gespeichertem Passwort, mit Passwortabfrage beim Verbinden oder anonym; Befehle nach dem Login pro Site
   - Client-Zertifikate pro Site (`.pfx`/`.p12` oder `.pem` mit privatem Schlüssel, optional mit Passphrase)
 - **SFTP** (SSH, über [SSH.NET](https://github.com/sshnet/SSH.NET)): Anmeldung mit Passwort und/oder privater Schlüsseldatei (OpenSSH, PKCS#8 oder PuTTY `.ppk`, optional mit Passphrase); der Host-Key wird beim ersten Verbinden per Dialog geprüft und kann pro Site gespeichert werden – ein geänderter Key wird als Warnung gemeldet
+  - **Server ohne SFTP** (z. B. Kameras und Router mit Dropbear): DackelFXP wechselt automatisch auf Shell-Befehle (`ls`, `mv`, `rm`, `cat`, `dd` ...), ähnlich dem SCP-Modus von WinSCP, aber mit Resume; BusyBox genügt
 - **FXP:** Site-zu-Site, **Secure FXP per SSCN (PASV- oder PORT-Seite) und CPSV**, `PRET` (drftpd), Resume per `REST`, Fallback auf die andere PASV-Richtung. Die funktionierende Variante wird pro Site-Paar gemerkt.
 - **Datenverbindung:** PASV, EPSV, PORT, EPRT, Port-Bereich und externe IP für aktiven Modus (*Einstellungen → Verbindung*), NAT-Korrektur bei privaten PASV-Adressen
 - **Listing:** MLSD, `LIST -al`, `STAT -l`; Parser für Unix (inkl. glftpd/drftpd), Windows/IIS und MLSD; Zeitzone und Zeichensatz pro Site
@@ -85,7 +86,7 @@ dotnet test                       # Unit-Tests inkl. In-Process-FTP-Server (TLS,
                                   # und Headless-UI-Tests (Drag & Drop, Maustasten)
 ```
 
-Integrationstests auf Ubuntu gegen zwei echte vsftpd-Server (FTPS mit `require_ssl_reuse`, FXP, Resume) und einen OpenSSH-Server (SFTP, Relay zwischen FTP und SFTP):
+Integrationstests auf Ubuntu gegen zwei echte vsftpd-Server (FTPS mit `require_ssl_reuse`, FXP, Resume), einen OpenSSH-Server (SFTP, Relay zwischen FTP und SFTP) und zwei Dropbear-Server ohne SFTP (GNU-Tools und BusyBox):
 
 ```bash
 docker compose -f tests/DackelFxp.IntegrationTests/docker/docker-compose.yml up --build --abort-on-container-exit --exit-code-from tests
@@ -101,7 +102,7 @@ dotnet run --project tools/DackelFxp.DevServer
 
 ```
 src/DackelFxp.Ftp     Protokoll-Stack (FtpClient, FxpTransfer, Listing-Parser, IRemoteClient) – ohne UI-Abhängigkeiten
-src/DackelFxp.Sftp    SFTP-Client auf Basis von SSH.NET, hinter derselben IRemoteClient-Schnittstelle
+src/DackelFxp.Sftp    SFTP-Client auf Basis von SSH.NET (mit Shell-Fallback), hinter derselben IRemoteClient-Schnittstelle
 src/DackelFxp.Core    Sites, Verschlüsselung, Connection-Pool, Queue/Transfer-Engine, Regeln, Planer, Tools
 src/DackelFxp.App     Avalonia-GUI (MVVM)
 tests/                Unit- und Integrationstests
@@ -111,7 +112,7 @@ tools/                Dev-FTP-Server, Icon-Generator, Release-Skript
 ## Bekannte Grenzen
 
 - Keine Proxy-/Bouncer-Unterstützung; bei SFTP keine Unterstützung für SSH-Agenten (Pageant/ssh-agent)
-- SFTP braucht einen `sftp-server` auf der Gegenseite; es gibt keinen SCP-Fallback (betrifft manche Embedded-Geräte mit Dropbear)
+- Ohne `sftp-server` auf der Gegenseite wird eine POSIX-Shell gebraucht; Zugänge, die nur den Befehl `scp` erlauben, funktionieren nicht
 - Raw- und Benutzerbefehle (`SITE ...`) funktionieren nur bei FTP-Sites
 - Secure FXP (SSCN/CPSV) ist gegen den eingebauten Test-Server geprüft, aber nicht gegen echte glftpd/drftpd/ioFTPD-Server
 - FXP-Transfers zeigen keinen Byte-Fortschritt, nur die Laufzeit (die Daten fließen direkt zwischen den Servern)

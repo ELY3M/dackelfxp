@@ -121,10 +121,10 @@ public sealed class ConnectionManager : IAsyncDisposable
         foreach (var id in _pools.Keys.ToList()) await DisconnectAsync(id).ConfigureAwait(false);
     }
 
-    internal IRemoteClient CreateClient(Site site, string password) =>
-        site.IsSftp ? new SftpRemoteClient(CreateSftpOptions(site, password)) : new FtpClient(CreateOptions(site, password));
+    internal IRemoteClient CreateClient(Site site, string password, bool skipSftp = false) =>
+        site.IsSftp ? new SftpRemoteClient(CreateSftpOptions(site, password, skipSftp)) : new FtpClient(CreateOptions(site, password));
 
-    internal SftpOptions CreateSftpOptions(Site site, string password) => new()
+    internal SftpOptions CreateSftpOptions(Site site, string password, bool skipSftp = false) => new()
     {
         Host = site.Host,
         Port = site.Port,
@@ -133,6 +133,7 @@ public sealed class ConnectionManager : IAsyncDisposable
         PrivateKeyPath = site.PrivateKeyPath,
         PrivateKeyPassphrase = site.KeyPassphrase,
         HostKeyValidator = key => ValidateHostKey(site, key),
+        SkipSftp = skipSftp,
         Encoding = site.Encoding is "" or "auto" ? null : Encoding.GetEncoding(site.Encoding),
     };
 
@@ -316,6 +317,8 @@ public sealed class ConnectionManager : IAsyncDisposable
         private readonly ConcurrentBag<(IRemoteClient Client, int Number)> _idle = [];
         private readonly ConcurrentDictionary<IRemoteClient, int> _all = new();
         private int _counter;
+        /// <summary>"host:port" that turned out to have no SFTP, so further connections need not try it and log in twice.</summary>
+        private volatile string? _noSftpServer;
 
         public SitePool(ConnectionManager owner, Site site)
         {
@@ -374,17 +377,19 @@ public sealed class ConnectionManager : IAsyncDisposable
         private async Task<IRemoteClient> ConnectAsync(Site site, int number, CancellationToken ct)
         {
             string? error = null;
+            var server = $"{site.Host}:{site.Port}";
             while (true)
             {
                 var entered = site.LoginType == SiteLoginType.AskPassword
                     ? await _owner.GetSessionPasswordAsync(site, error, ct).ConfigureAwait(false)
                     : null;
-                var client = _owner.CreateClient(site, entered?.Value ?? site.LoginPassword);
+                var client = _owner.CreateClient(site, entered?.Value ?? site.LoginPassword, _noSftpServer == server);
                 client.Log += e => _owner.Log?.Invoke(new SiteLogEntry(Site, number, e));
                 try
                 {
                     await client.ConnectAsync(ct).ConfigureAwait(false);
                     if (entered is not null) entered.Accepted = true;
+                    if (client is SftpRemoteClient { UsesShell: true }) _noSftpServer = server;
                     return client;
                 }
                 catch (Exception ex)

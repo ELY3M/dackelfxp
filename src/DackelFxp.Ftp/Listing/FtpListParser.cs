@@ -73,7 +73,8 @@ public static partial class FtpListParser
         };
     }
 
-    private static DateTime? ParseUnixDate(string mon, string day, string timeOrYear, DateTime now)
+    /// <summary>Parses the date columns of "ls -l" ("May 17 12:30" or "May 17 2020").</summary>
+    public static DateTime? ParseUnixDate(string mon, string day, string timeOrYear, DateTime now)
     {
         var month = Array.IndexOf(Months, mon.ToLowerInvariant()) + 1;
         if (month == 0 || !int.TryParse(day, out var d)) return null;

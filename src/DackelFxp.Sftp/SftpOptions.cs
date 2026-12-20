@@ -32,6 +32,9 @@ public sealed class SftpOptions
     /// <summary>File name encoding. Null = UTF-8 (the SFTP default).</summary>
     public Encoding? Encoding { get; init; }
 
+    /// <summary>Use shell commands right away: the server is already known to have no SFTP.</summary>
+    public bool SkipSftp { get; init; }
+
     public TimeSpan ConnectTimeout { get; init; } = TimeSpan.FromSeconds(20);
     /// <summary>Maximum wait for a single SFTP request (listing, open, read block, ...).</summary>
     public TimeSpan OperationTimeout { get; init; } = TimeSpan.FromSeconds(60);

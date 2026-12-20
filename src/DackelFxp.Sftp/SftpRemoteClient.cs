@@ -15,6 +15,7 @@ namespace DackelFxp.Sftp;
 /// <summary>
 /// SFTP client (SSH.NET underneath) behind the same <see cref="IRemoteClient"/> as the FTP stack.
 /// One instance = one SSH session with one SFTP channel. All public operations are serialized.
+/// If the server has no SFTP, the same operations run as shell commands (<see cref="ShellSession"/>).
 /// </summary>
 public sealed class SftpRemoteClient(SftpOptions options) : IRemoteClient
 {
@@ -22,13 +23,16 @@ public sealed class SftpRemoteClient(SftpOptions options) : IRemoteClient
 
     private readonly SemaphoreSlim _opLock = new(1, 1);
     private SftpClient? _sftp;
+    private ShellSession? _shell;
     private string _home = "/";
     private bool _hostKeyRejected;
 
     public SftpOptions Options { get; } = options;
     public event Action<FtpLogEntry>? Log;
 
-    public bool IsConnected => _sftp?.IsConnected == true;
+    public bool IsConnected => _sftp?.IsConnected == true || _shell?.IsConnected == true;
+    /// <summary>The server has no SFTP; files are accessed through shell commands.</summary>
+    public bool UsesShell => _shell is not null;
     public DateTimeOffset LastActivity { get; private set; } = DateTimeOffset.Now;
     public string WorkingDirectory { get; private set; } = "/";
     /// <summary>Host key of the current session (after connect).</summary>
@@ -46,6 +50,67 @@ public sealed class SftpRemoteClient(SftpOptions options) : IRemoteClient
         _hostKeyRejected = false;
         WriteLog(FtpLogKind.Info, Lang.T($"Verbinde mit {Options.Host}:{Options.Port} (SFTP) ...", $"Connecting to {Options.Host}:{Options.Port} (SFTP) ..."));
 
+        if (Options.SkipSftp)
+        {
+            await ConnectShellAsync(ct).ConfigureAwait(false);
+            return true;
+        }
+
+        var info = CreateConnectionInfo();
+        var sftp = new SftpClient(info) { OperationTimeout = Options.OperationTimeout };
+        AttachHandlers(sftp);
+        _sftp = sftp;
+
+        try
+        {
+            await sftp.ConnectAsync(ct).ConfigureAwait(false);
+        }
+        catch (SshException ex) when (info.IsAuthenticated && ex is not (SshConnectionException or SshOperationTimeoutException or SftpException))
+        {
+            // The login worked, but the SFTP subsystem was refused or closed right away. Typical for embedded
+            // devices running Dropbear without an sftp-server binary.
+            DisposeSession();
+            WriteLog(FtpLogKind.Info, Lang.T(
+                $"Der Server bietet kein SFTP an ({ex.Message.TrimEnd('.')}) – Dateizugriff stattdessen über Shell-Befehle",
+                $"The server does not offer SFTP ({ex.Message.TrimEnd('.')}) – accessing files through shell commands instead"));
+            await ConnectShellAsync(ct).ConfigureAwait(false);
+            return true;
+        }
+        ServerVersion = info.ServerVersion;
+        WriteLog(FtpLogKind.Info, Lang.T(
+            $"Angemeldet als {Options.User} ({info.ServerVersion}, {info.CurrentServerEncryption}, SFTP v{sftp.ProtocolVersion})",
+            $"Logged in as {Options.User} ({info.ServerVersion}, {info.CurrentServerEncryption}, SFTP v{sftp.ProtocolVersion})"));
+        _home = sftp.WorkingDirectory is { Length: > 0 } home ? home : "/";
+        WorkingDirectory = _home;
+        return true;
+    }
+
+    private async Task ConnectShellAsync(CancellationToken ct)
+    {
+        var info = CreateConnectionInfo();
+        var ssh = new SshClient(info);
+        AttachHandlers(ssh);
+        var shell = new ShellSession(ssh, info.Encoding, Options.OperationTimeout);
+        try
+        {
+            await ssh.ConnectAsync(ct).ConfigureAwait(false);
+            _home = await shell.InitializeAsync(ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            shell.Dispose();
+            throw;
+        }
+        _shell = shell;
+        ServerVersion = info.ServerVersion;
+        WriteLog(FtpLogKind.Info, Lang.T(
+            $"Angemeldet als {Options.User} ({info.ServerVersion}, {info.CurrentServerEncryption}, Shell-Modus ohne SFTP)",
+            $"Logged in as {Options.User} ({info.ServerVersion}, {info.CurrentServerEncryption}, shell mode without SFTP)"));
+        WorkingDirectory = _home;
+    }
+
+    private ConnectionInfo CreateConnectionInfo()
+    {
         var methods = new List<AuthenticationMethod>();
         if (Options.PrivateKeyPath.Length > 0) methods.Add(new PrivateKeyAuthenticationMethod(Options.User, LoadKey()));
         if (Options.Password.Length > 0)
@@ -70,9 +135,12 @@ public sealed class SftpRemoteClient(SftpOptions options) : IRemoteClient
         {
             if (!string.IsNullOrWhiteSpace(e.BannerMessage)) WriteLog(FtpLogKind.Reply, e.BannerMessage.TrimEnd());
         };
+        return info;
+    }
 
-        var sftp = new SftpClient(info) { OperationTimeout = Options.OperationTimeout };
-        sftp.HostKeyReceived += (_, e) =>
+    private void AttachHandlers(BaseClient client)
+    {
+        client.HostKeyReceived += (_, e) =>
         {
             var key = new SshHostKey(e.HostKeyName, e.FingerPrintSHA256, e.KeyLength);
             HostKey = key;
@@ -81,29 +149,7 @@ public sealed class SftpRemoteClient(SftpOptions options) : IRemoteClient
             _hostKeyRejected = !e.CanTrust;
             if (!e.CanTrust) WriteLog(FtpLogKind.Error, Lang.T("Host-Key nicht vertrauenswürdig – Verbindung abgelehnt", "Host key not trusted – connection refused"));
         };
-        sftp.ErrorOccurred += (_, e) => WriteLog(FtpLogKind.Error, e.Exception.Message);
-        _sftp = sftp;
-
-        try
-        {
-            await sftp.ConnectAsync(ct).ConfigureAwait(false);
-        }
-        catch (SshException ex) when (info.IsAuthenticated && ex is not (SshConnectionException or SshOperationTimeoutException or SftpException))
-        {
-            // The login worked, but the SFTP subsystem was refused or closed right away. Typical for embedded
-            // devices running Dropbear without an sftp-server binary.
-            DisposeSession();
-            throw new SftpErrorException(Lang.T(
-                $"Anmeldung erfolgreich, aber der Server konnte SFTP nicht starten (vermutlich kein sftp-server installiert; SCP wird nicht unterstützt): {ex.Message}",
-                $"Login succeeded, but the server could not start SFTP (probably no sftp-server installed; SCP is not supported): {ex.Message}"), true, ex);
-        }
-        ServerVersion = info.ServerVersion;
-        WriteLog(FtpLogKind.Info, Lang.T(
-            $"Angemeldet als {Options.User} ({info.ServerVersion}, {info.CurrentServerEncryption}, SFTP v{sftp.ProtocolVersion})",
-            $"Logged in as {Options.User} ({info.ServerVersion}, {info.CurrentServerEncryption}, SFTP v{sftp.ProtocolVersion})"));
-        _home = sftp.WorkingDirectory is { Length: > 0 } home ? home : "/";
-        WorkingDirectory = _home;
-        return true;
+        client.ErrorOccurred += (_, e) => WriteLog(FtpLogKind.Error, e.Exception.Message);
     }
 
     private PrivateKeyFile LoadKey()
@@ -139,6 +185,10 @@ public sealed class SftpRemoteClient(SftpOptions options) : IRemoteClient
                 catch (Exception ex) when (ex is SshException or SocketException or IOException or ObjectDisposedException) { }
                 WriteLog(FtpLogKind.Info, Lang.T("Getrennt", "Disconnected"));
             }
+            else if (Shell is not null)
+            {
+                WriteLog(FtpLogKind.Info, Lang.T("Getrennt", "Disconnected"));
+            }
             DisposeSession();
         }
         finally
@@ -152,10 +202,14 @@ public sealed class SftpRemoteClient(SftpOptions options) : IRemoteClient
         if (!await _opLock.WaitAsync(0, ct).ConfigureAwait(false)) return false;
         try
         {
-            if (_sftp is not { IsConnected: true } sftp) return false;
+            if (!IsConnected) return false;
             // A real round trip (not just an SSH ignore message), so a dead session is noticed.
-            try { await sftp.GetAttributesAsync(WorkingDirectory, ct).ConfigureAwait(false); }
-            catch (Exception ex) when (ex is not OperationCanceledException) { throw Translate("KEEPALIVE", ex); }
+            try
+            {
+                if (Shell is { } shell) await shell.PingAsync(ct).ConfigureAwait(false);
+                else await Session.GetAttributesAsync(WorkingDirectory, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not FtpException && !ct.IsCancellationRequested) { throw Translate("KEEPALIVE", ex); }
             LastActivity = DateTimeOffset.Now;
             return true;
         }
@@ -175,6 +229,11 @@ public sealed class SftpRemoteClient(SftpOptions options) : IRemoteClient
 
     private async Task ChangeDirectoryCoreAsync(string path, CancellationToken ct)
     {
+        if (Shell is { } shell)
+        {
+            WorkingDirectory = await shell.ResolveDirectoryAsync(Absolute(path), ct).ConfigureAwait(false);
+            return;
+        }
         var sftp = Session;
         // Resolves "..", links and relative paths on the server and fails if it is not a directory.
         await sftp.ChangeDirectoryAsync(path, ct).ConfigureAwait(false);
@@ -184,6 +243,13 @@ public sealed class SftpRemoteClient(SftpOptions options) : IRemoteClient
     public Task<List<FtpListItem>> ListAsync(string? path = null, CancellationToken ct = default) =>
         RunAsync("LIST " + (path ?? WorkingDirectory), async c =>
         {
+            if (Shell is { } shell)
+            {
+                var (directory, entries) = await shell.ListAsync(Absolute(path ?? ""), c).ConfigureAwait(false);
+                WorkingDirectory = directory;
+                WriteLog(FtpLogKind.Reply, Lang.T($"{entries.Count} Einträge", $"{entries.Count} entries"));
+                return entries;
+            }
             if (!string.IsNullOrEmpty(path) && path != WorkingDirectory)
                 await ChangeDirectoryCoreAsync(path, c).ConfigureAwait(false);
             var (items, _) = await ReadListingAsync(WorkingDirectory, null, c).ConfigureAwait(false);
@@ -194,7 +260,14 @@ public sealed class SftpRemoteClient(SftpOptions options) : IRemoteClient
     public Task<(string Path, List<FtpListItem> Items)> BrowseAsync(string path, IProgress<int>? progress, CancellationToken ct) =>
         RunAsync("LIST " + path, async c =>
         {
-            var requested = path.Length == 0 ? WorkingDirectory : FtpPath.Combine(WorkingDirectory, path);
+            var requested = Absolute(path);
+            if (Shell is { } shell)
+            {
+                var listing = await shell.ListAsync(requested, c).ConfigureAwait(false);
+                if (listing.Items.Count > 0) progress?.Report(listing.Items.Count);
+                WriteLog(FtpLogKind.Reply, Lang.T($"{listing.Items.Count} Einträge", $"{listing.Items.Count} entries"));
+                return listing;
+            }
             var (items, matchesRequestedPath) = await ReadListingAsync(requested, progress, c).ConfigureAwait(false);
             // SSH.NET already resolves and opens the directory while listing. For a path that
             // differs from the requested one (or an empty listing), resolve it explicitly.
@@ -251,7 +324,11 @@ public sealed class SftpRemoteClient(SftpOptions options) : IRemoteClient
     }
 
     public Task MakeDirectoryAsync(string path, CancellationToken ct = default) =>
-        RunAsync("MKDIR " + path, async c => { await Session.CreateDirectoryAsync(path, c).ConfigureAwait(false); return true; }, ct);
+        RunAsync("MKDIR " + path, async c =>
+        {
+            await (Shell is { } shell ? shell.MakeDirectoryAsync(Absolute(path), c) : Session.CreateDirectoryAsync(path, c)).ConfigureAwait(false);
+            return true;
+        }, ct);
 
     public async Task<bool> TryMakeDirectoryAsync(string path, CancellationToken ct = default)
     {
@@ -267,13 +344,25 @@ public sealed class SftpRemoteClient(SftpOptions options) : IRemoteClient
     }
 
     public Task RemoveDirectoryAsync(string path, CancellationToken ct = default) =>
-        RunAsync("RMDIR " + path, async c => { await Session.DeleteDirectoryAsync(path, c).ConfigureAwait(false); return true; }, ct);
+        RunAsync("RMDIR " + path, async c =>
+        {
+            await (Shell is { } shell ? shell.RemoveDirectoryAsync(Absolute(path), c) : Session.DeleteDirectoryAsync(path, c)).ConfigureAwait(false);
+            return true;
+        }, ct);
 
     public Task DeleteFileAsync(string path, CancellationToken ct = default) =>
-        RunAsync("RM " + path, async c => { await Session.DeleteFileAsync(path, c).ConfigureAwait(false); return true; }, ct);
+        RunAsync("RM " + path, async c =>
+        {
+            await (Shell is { } shell ? shell.DeleteFileAsync(Absolute(path), c) : Session.DeleteFileAsync(path, c)).ConfigureAwait(false);
+            return true;
+        }, ct);
 
     public Task RenameAsync(string from, string to, CancellationToken ct = default) =>
-        RunAsync($"RENAME {from} -> {to}", async c => { await Session.RenameFileAsync(from, to, c).ConfigureAwait(false); return true; }, ct);
+        RunAsync($"RENAME {from} -> {to}", async c =>
+        {
+            await (Shell is { } shell ? shell.RenameAsync(Absolute(from), Absolute(to), c) : Session.RenameFileAsync(from, to, c)).ConfigureAwait(false);
+            return true;
+        }, ct);
 
     public Task SetPermissionsAsync(string path, string mode, CancellationToken ct = default)
     {
@@ -281,12 +370,19 @@ public sealed class SftpRemoteClient(SftpOptions options) : IRemoteClient
         if (mode.Length != 3 || mode.Any(ch => ch is < '0' or > '7'))
             throw new SftpErrorException(Lang.T($"Ungültige Rechte '{mode}' (erwartet z. B. 644 oder 755)", $"Invalid mode '{mode}' (expected e.g. 644 or 755)"), true);
         var value = short.Parse(mode, CultureInfo.InvariantCulture);
-        return RunAsync($"CHMOD {mode} {path}", _ => Task.Run(() => { Session.ChangePermissions(path, value); return true; }), ct);
+        return RunAsync($"CHMOD {mode} {path}", async c =>
+        {
+            if (Shell is { } shell) await shell.SetPermissionsAsync(Absolute(path), mode, c).ConfigureAwait(false);
+            else await Task.Run(() => Session.ChangePermissions(path, value), CancellationToken.None).ConfigureAwait(false);
+            return true;
+        }, ct);
     }
 
     public Task<long> GetSizeAsync(string path, CancellationToken ct = default) =>
         RunAsync("SIZE " + path, async c =>
         {
+            if (Shell is { } shell)
+                return await shell.StatAsync(Absolute(path), c).ConfigureAwait(false) is { IsDirectory: false } file ? file.Size : -1;
             try
             {
                 var attributes = await Session.GetAttributesAsync(path, c).ConfigureAwait(false);
@@ -301,9 +397,14 @@ public sealed class SftpRemoteClient(SftpOptions options) : IRemoteClient
     public Task<bool> SetModifiedTimeAsync(string path, DateTime time, CancellationToken ct = default) =>
         RunAsync("SETSTAT " + path, async c =>
         {
-            var sftp = Session;
             try
             {
+                if (Shell is { } shell)
+                {
+                    await shell.SetModifiedTimeAsync(Absolute(path), time, c).ConfigureAwait(false);
+                    return true;
+                }
+                var sftp = Session;
                 var attributes = await sftp.GetAttributesAsync(path, c).ConfigureAwait(false);
                 // Only changed fields are sent, so this sets the times and leaves size/owner/mode alone.
                 attributes.LastWriteTime = time;
@@ -311,7 +412,7 @@ public sealed class SftpRemoteClient(SftpOptions options) : IRemoteClient
                 await Task.Run(() => sftp.SetAttributes(path, attributes), c).ConfigureAwait(false);
                 return true;
             }
-            catch (SftpException ex)
+            catch (Exception ex) when (ex is SftpException or SftpErrorException)
             {
                 // Not worth failing a finished transfer for (some servers refuse SETSTAT).
                 WriteLog(FtpLogKind.Reply, Lang.T($"Zeitstempel nicht gesetzt: {ex.Message}", $"Timestamp not set: {ex.Message}"));
@@ -325,6 +426,12 @@ public sealed class SftpRemoteClient(SftpOptions options) : IRemoteClient
         BandwidthLimiter? limiter = null, CancellationToken ct = default) =>
         RunAsync("GET " + remotePath + (offset > 0 ? $" @{offset}" : ""), async c =>
         {
+            if (Shell is { } shell)
+            {
+                await shell.DownloadAsync(Absolute(remotePath), target, offset, BlockHandler(offset, progress, limiter), limiter, c).ConfigureAwait(false);
+                await target.FlushAsync(c).ConfigureAwait(false);
+                return true;
+            }
             await using var remote = await Session.OpenAsync(remotePath, FileMode.Open, FileAccess.Read, c).ConfigureAwait(false);
             if (offset > 0) remote.Seek(offset, SeekOrigin.Begin);
             await CopyAsync(remote, target, offset, progress, limiter, c).ConfigureAwait(false);
@@ -335,6 +442,11 @@ public sealed class SftpRemoteClient(SftpOptions options) : IRemoteClient
         BandwidthLimiter? limiter = null, CancellationToken ct = default) =>
         RunAsync("PUT " + remotePath + (offset > 0 ? $" @{offset}" : ""), async c =>
         {
+            if (Shell is { } shell)
+            {
+                await shell.UploadAsync(source, Absolute(remotePath), offset, BlockHandler(offset, progress, limiter), c).ConfigureAwait(false);
+                return true;
+            }
             var mode = offset > 0 ? FileMode.OpenOrCreate : FileMode.Create;
             await using var remote = await Session.OpenAsync(remotePath, mode, FileAccess.Write, c).ConfigureAwait(false);
             if (offset > 0)
@@ -345,6 +457,19 @@ public sealed class SftpRemoteClient(SftpOptions options) : IRemoteClient
             await CopyAsync(source, remote, offset, progress, limiter, c).ConfigureAwait(false);
             return true;
         }, ct);
+
+    /// <summary>Speed limit and progress for every block of a shell transfer.</summary>
+    private Func<int, CancellationToken, ValueTask> BlockHandler(long offset, IProgress<long>? progress, BandwidthLimiter? limiter)
+    {
+        var total = offset;
+        return async (count, ct) =>
+        {
+            if (limiter is not null) await limiter.WaitAsync(count, ct).ConfigureAwait(false);
+            total += count;
+            LastActivity = DateTimeOffset.Now;
+            progress?.Report(total);
+        };
+    }
 
     private async Task CopyAsync(Stream from, Stream to, long startOffset, IProgress<long>? progress,
         BandwidthLimiter? limiter, CancellationToken ct)
@@ -365,6 +490,11 @@ public sealed class SftpRemoteClient(SftpOptions options) : IRemoteClient
     }
 
     // ---------------------------------------------------------------- plumbing
+
+    /// <summary>The shell session; null if the connection uses SFTP or is closed (then <see cref="Session"/> throws).</summary>
+    private ShellSession? Shell => _shell is { IsConnected: true } shell ? shell : null;
+
+    private string Absolute(string path) => path.Length == 0 ? WorkingDirectory : FtpPath.Combine(WorkingDirectory, path);
 
     private SftpClient Session => _sftp is { IsConnected: true } sftp
         ? sftp
@@ -429,6 +559,7 @@ public sealed class SftpRemoteClient(SftpOptions options) : IRemoteClient
 
     private void DisposeSession()
     {
+        Interlocked.Exchange(ref _shell, null)?.Dispose();
         var sftp = Interlocked.Exchange(ref _sftp, null);
         if (sftp is null) return;
         try { sftp.Dispose(); }

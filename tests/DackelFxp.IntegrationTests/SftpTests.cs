@@ -75,28 +75,6 @@ public sealed class SftpTests : IAsyncLifetime
         await client.RemoveDirectoryAsync(path, CancellationToken.None);
     }
 
-    /// <summary>Dropbear without an sftp-server binary (issue #9), in DACKELFXP_IT_NO_SFTP ("host[:port]").</summary>
-    [Fact]
-    public async Task Server_Without_Sftp_Reports_Missing_Subsystem()
-    {
-        var server = Environment.GetEnvironmentVariable("DACKELFXP_IT_NO_SFTP");
-        Assert.SkipWhen(server is null, "DACKELFXP_IT_NO_SFTP not set (SSH server without SFTP required)");
-        var parts = server!.Split(':');
-        await using var client = new SftpRemoteClient(new SftpOptions
-        {
-            Host = parts[0],
-            Port = parts.Length > 1 ? int.Parse(parts[1]) : 22,
-            User = User,
-            Password = Password,
-            HostKeyValidator = _ => true,
-        });
-        var ex = await Assert.ThrowsAsync<SftpErrorException>(() => client.ConnectAsync(Ct));
-        Assert.True(ex.IsPermanent);
-        Assert.False(ex.IsLoginFailure);
-        Assert.Contains("sftp-server", ex.Message);
-        Assert.False(client.IsConnected);
-    }
-
     [Fact]
     public async Task Rejected_Host_Key_Fails_Permanently()
     {
