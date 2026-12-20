@@ -370,6 +370,91 @@ public sealed class EngineTests : IAsyncLifetime
         Assert.All(_queue.Snapshot(), i => Assert.Equal((QueueStatus.Pending, 0), (i.Status, i.Attempts)));
     }
 
+    /// <summary>The worker whose prompt was canceled stops its own run, not one that was started in the meantime.</summary>
+    [Fact]
+    public async Task Canceled_Password_Prompt_Does_Not_Stop_A_Restarted_Queue()
+    {
+        await using var server = new FakeFtpServer { RequiredPassword = "right" };
+        server.Files["/a.bin"] = new byte[10];
+        var site = AddSite(server, "ask");
+        site.LoginType = SiteLoginType.AskPassword;
+        _settings.Current.TransferSlots = 1;
+        _connections.PasswordPrompt = new FakePasswordPrompt(null, "right");
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _engine.QueueCompleted += () => done.TrySetResult();
+        var item = new QueueItem { Kind = TransferKind.Download, Source = Remote(site, "/a.bin"), Target = Local(Path.Combine(_root, "a.bin")) };
+        var restarted = 0;
+        item.PropertyChanged += (_, e) =>
+        {
+            // Raised by the old worker while it handles the canceled login.
+            if (e.PropertyName != nameof(QueueItem.Error) || item.Error is null || Interlocked.Exchange(ref restarted, 1) == 1) return;
+            _ = _engine.StopAsync();
+            _engine.Start();
+        };
+        _queue.Add([item]);
+
+        _engine.Start();
+        await done.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        Assert.Equal((1, QueueStatus.Done), (restarted, item.Status));
+    }
+
+    [Fact]
+    public async Task Password_Prompt_Left_Open_By_A_Stopped_Run_Does_Not_Affect_The_Next_One()
+    {
+        await using var server = new FakeFtpServer();
+        server.Files["/b.bin"] = new byte[10];
+        var ask = AddSite(server, "ask");
+        ask.LoginType = SiteLoginType.AskPassword;
+        var other = AddSite(server, "other");
+        var target = Path.Combine(_root, "b.bin");
+        File.WriteAllBytes(target, [1]);
+        _settings.Current.TransferSlots = 1;
+        _settings.Current.FileExists = new FileExistsPolicy { WhenSmaller = ExistsAction.Ask };
+        var password = new BlockingPasswordPrompt();
+        _connections.PasswordPrompt = password;
+        var exists = new BlockingExistsPrompt();
+        _engine.ExistsPrompt = exists;
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _engine.QueueCompleted += () => done.TrySetResult();
+        var first = new QueueItem { Kind = TransferKind.Download, Source = Remote(ask, "/a.bin"), Target = Local(Path.Combine(_root, "a.bin")) };
+        var second = new QueueItem { Kind = TransferKind.Download, Source = Remote(other, "/b.bin"), Target = Local(target) };
+        try
+        {
+            _queue.Add([first]);
+            _engine.Start();
+            await password.Asked.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+            await _engine.StopAsync().WaitAsync(TimeSpan.FromSeconds(15), Ct);
+            Assert.Equal(QueueStatus.Pending, first.Status);
+
+            _queue.Remove([first]);
+            _queue.Add([second]);
+            _engine.Start();
+            await exists.Asked.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+            password.Answer.SetResult(null);
+            await Task.Delay(100, Ct);
+            Assert.True(_engine.IsRunning);
+        }
+        finally
+        {
+            password.Answer.TrySetResult(null);
+            exists.Answer.SetResult(ExistsDecision.Overwrite);
+        }
+        await done.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        Assert.Equal(QueueStatus.Done, second.Status);
+    }
+
+    private sealed class BlockingPasswordPrompt : IPasswordPrompt
+    {
+        public readonly TaskCompletionSource Asked = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly TaskCompletionSource<string?> Answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<string?> AskAsync(Site site, string? error)
+        {
+            Asked.TrySetResult();
+            return Answer.Task;
+        }
+    }
+
     [Fact]
     public async Task Anonymous_Login_Ignores_Stored_User()
     {

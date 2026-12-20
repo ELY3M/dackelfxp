@@ -118,7 +118,7 @@ public sealed class TransferEngine : IAsyncDisposable
     /// Ends the run that <paramref name="stop"/> belongs to. Null if that run has already ended,
     /// even if another one was started since.
     /// </summary>
-    private StoppedRun? TryCompleteRun(CancellationToken stop)
+    private StoppedRun? TryEndRun(CancellationToken stop)
     {
         lock (_workerLock) return stop.IsCancellationRequested ? null : EndRun();
     }
@@ -169,7 +169,7 @@ public sealed class TransferEngine : IAsyncDisposable
                 if (Volatile.Read(ref _busyWorkers) == 0 && !_queue.HasPendingWork())
                 {
                     // Several workers can get here; the first one completes the run.
-                    if (TryCompleteRun(stop) is { } run)
+                    if (TryEndRun(stop) is { } run)
                         _ = Task.Run(() => OnCompletedAsync(run), CancellationToken.None);
                     return;
                 }
@@ -229,7 +229,7 @@ public sealed class TransferEngine : IAsyncDisposable
         {
             Report(item, attempt, TransferResult.Failed);
             item.Speed = 0;
-            HandleFailure(item, ex);
+            HandleFailure(item, ex, stop);
         }
         finally
         {
@@ -264,14 +264,15 @@ public sealed class TransferEngine : IAsyncDisposable
         public long Bytes(QueueItem item) => Math.Max(0, (Tracker?.Position ?? item.Transferred) - Offset);
     }
 
-    private void HandleFailure(QueueItem item, Exception ex)
+    private void HandleFailure(QueueItem item, Exception ex, CancellationToken stop)
     {
         if (ex is LoginCanceledException)
         {
-            // Every further item of the site would ask again, so a canceled prompt stops the queue.
+            // Every further item of the site would ask again, so a canceled prompt stops the queue, but only the
+            // run it belongs to. End it before the item is pending again, or another worker could take it.
+            if (TryEndRun(stop) is { } run) _ = FinishStopAsync(run);
             item.Error = ex.Message;
             item.Status = QueueStatus.Pending;
-            _ = StopAsync();
             return;
         }
         item.Attempts++;
