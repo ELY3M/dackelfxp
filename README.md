@@ -4,6 +4,8 @@
 
 **English** | [Deutsch](README.de.md)
 
+> **Note:** DackelFXP is a small personal project for a few friends and already does everything they need. Pull requests are not accepted.
+
 FTP/FTPS/SFTP/FXP client in C# / .NET 10 with an Avalonia UI – runs on Windows, Linux and macOS (tested: Windows 11, Ubuntu 24.04; macOS builds are untested).
 Modeled after FlashFXP: two browser panes, site manager, transfer queue and site-to-site transfers including secure FXP.
 
