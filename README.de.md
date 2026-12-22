@@ -4,6 +4,10 @@
 
 [English](README.md) | **Deutsch**
 
+## 🚀 Du suchst mehr Funktionen? Nimm [DaxelFXP](https://github.com/Woozy-Numbat/DaxelFXP)!
+
+**DackelFXP bekommt keine neuen Funktionen mehr. [DaxelFXP](https://github.com/Woozy-Numbat/DaxelFXP) von Woozy-Numbat ist eine unabhängig entwickelte Weiterführung.**
+
 > **Hinweis:** DackelFXP ist ein kleines privates Projekt für ein paar Freunde und kann bereits alles, was sie brauchen. Pull Requests werden nicht angenommen.
 
 FTP/FTPS/SFTP/FXP-Client in C# / .NET 10 mit Avalonia-Oberfläche – läuft auf Windows, Linux und macOS (getestet: Windows 11, Ubuntu 24.04; macOS-Builds ungetestet).
